@@ -1,4 +1,4 @@
-# 🛡️ CyberDomino — Consequence-Aware Open-Source Software Supply Chain Security
+# 🛡️ CyberDomino — Consequence-Aware Software Supply Chain Security
 
 > See the dependency. Predict the ripple. Break the chain.
 
