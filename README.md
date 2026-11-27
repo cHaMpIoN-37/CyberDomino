@@ -12,6 +12,14 @@ The platform is built around a simple question:
 
 Deployed Link: https://CyberDomino.vercel.app/
 
+> **Implementation status:** This repository now includes a React/Vite frontend
+> and a small Express + TypeScript SBOM API. The sections below contain original
+> hackathon design examples; any example values or integrations not present in
+> the current app are illustrative, not live security intelligence. The
+> verified SBOM workflow, API, scoring model, setup, and limitations are
+> documented in [docs/INTEGRATED_ARCHITECTURE.md](docs/INTEGRATED_ARCHITECTURE.md)
+> and [docs/INTEGRATION_IMPLEMENTATION.md](docs/INTEGRATION_IMPLEMENTATION.md).
+
 ---
 
 ## Overview
@@ -282,102 +290,81 @@ Risk Analysis
 | Frontend | React + TypeScript |
 | Build Tool | Vite |
 | Styling | Tailwind CSS |
-| Graph Visualization | React Flow / D3.js |
-| Charts | Recharts |
+| Graph Visualization | Existing custom React/SVG dependency graph |
 | Icons | Lucide React |
-| Backend | Python + FastAPI |
-| Graph Analysis | NetworkX |
-| Data | JSON / SBOM datasets |
-| Vulnerability Intelligence | CVE/NVD, EPSS, CISA KEV-compatible data |
-| Containerization | Docker |
-| Deployment | Docker / Cloud |
-
----
-
-## Why This Stack?
-
-### React + TypeScript
-Provides a strongly typed and highly interactive client suitable for building a security intelligence dashboard.
-
-### React Flow / D3.js
-Provides the visualization foundation for dependency relationships, downstream impact, and ripple simulation.
-
-### FastAPI
-Provides a lightweight API layer while allowing the analytical and graph-processing components to remain in Python.
-
-### NetworkX
-Provides graph construction, traversal, path analysis, and relationship processing for the prototype.
-
-The graph layer can later be migrated to a dedicated graph database when larger ecosystems require persistent graph storage and distributed analysis.
-
-### JSON / SBOM Data
-Keeps the prototype self-contained and deterministic while maintaining a clear path toward production data sources.
-
-### Docker
-Provides reproducible environments for local development, demonstration, and deployment.
+| API | Node.js + Express + TypeScript |
+| Graph Analysis | Cycle-safe traversal over normalized adjacency lists |
+| Data | In-memory SBOM analyses |
+| Vulnerability Intelligence | SBOM-provided findings and best-effort OSV queries |
 
 ---
 
 # Architecture
 
-                         +-------------------------+
-                         |     CyberDomino        |
-                         |    Security Console     |
-                         +------------+------------+
-                                      |
-                                      v
-                         +-------------------------+
-                         |      React Frontend     |
-                         |                         |
-                         | Overview                |
-                         | Dependency Graph        |
-                         | Risk Intelligence       |
-                         | Ripple Simulator        |
-                         | Mitigation Center       |
-                         | Reports                 |
-                         +------------+------------+
-                                      |
-                                  REST / JSON
-                                      |
-                                      v
-                         +-------------------------+
-                         |       FastAPI API       |
-                         |                         |
-                         | SBOM API                |
-                         | Dependency API          |
-                         | Risk API                |
-                         | Simulation API          |
-                         | Mitigation API          |
-                         +------------+------------+
-                                      |
-              +-----------------------+-----------------------+
-              |                       |                       |
-              v                       v                       v
-     +----------------+     +----------------+     +----------------+
-     |  SBOM Parser   |     |   Risk Engine  |     | Ripple Simulator|
-     |                |     |                |     |                |
-     | Components     |     | Exploitability |     | Graph Traversal |
-     | Versions       |     | Reach          |     | Blast Radius   |
-     | Relationships  |     | Criticality    |     | Impact Paths   |
-     +-------+--------+     +-------+--------+     +-------+--------+
-             |                      |                      |
-             +----------------------+----------------------+
-                                    |
-                                    v
-                         +-------------------------+
-                         |     Graph Engine        |
-                         |        NetworkX         |
-                         +------------+------------+
-                                      |
-                                      v
-                         +-------------------------+
-                         | Security Intelligence   |
-                         |                         |
-                         | CVE / NVD               |
-                         | EPSS                    |
-                         | CISA KEV                |
-                         | SBOM Metadata           |
-                         +-------------------------+
+```text
+React/Vite browser
+    | same-origin API; short-lived HttpOnly JWT session
+    v
+Express + TypeScript API <------> PostgreSQL
+    |-- private user-owned analyses   |-- analyses and normalized graph data
+    |-- secure session + rate limits  |-- OSV cache + shared rate limits
+    |-- OSV timeouts/retries
+    v
+Existing React analysis views and upload flow
+```
+
+## Current Local Setup
+
+Requirements: Node.js 22.14 or newer, npm, and PostgreSQL 15+ (or Docker
+Compose). The example environment file contains placeholders only.
+
+```powershell
+npm ci
+Copy-Item .env.example .env
+```
+
+Replace the placeholder database password and generate a local signing secret:
+
+```powershell
+node -e "console.log(require('node:crypto').randomBytes(48).toString('base64'))"
+```
+
+Set the generated value as `JWT_SECRET` in `.env`. Start PostgreSQL locally, or
+use the included local Compose service:
+
+```powershell
+docker compose up -d db
+```
+
+Apply the schema (server startup also checks for unapplied migrations):
+
+```powershell
+npm run migrate
+```
+
+In separate terminals, start the API and frontend:
+
+```powershell
+npm run api
+npm run dev
+```
+
+Open `http://localhost:3000`. Vite proxies `/api` to port 3001. For a container
+stack serving the built frontend and API on port 3001, use `docker compose up
+--build`. See the [integration implementation](docs/INTEGRATION_IMPLEMENTATION.md)
+and [deployment guide](docs/DEPLOYMENT.md) for setup details.
+
+Run all checks:
+
+```powershell
+npm test
+npm run lint
+npm run build
+```
+
+The [production readiness report](docs/PRODUCTION_READINESS.md) distinguishes
+implemented safeguards from requirements that still need live PostgreSQL and
+deployment verification.
 
 ---
 
@@ -1079,7 +1066,30 @@ Future report formats can include:
 
 ---
 
-# Project Structure
+# Actual Project Structure
+
+```text
+CyberDomino/
+├── docs/
+│   ├── SBOM_INTEGRATION_AUDIT.md
+│   ├── INTEGRATED_ARCHITECTURE.md
+│   └── INTEGRATION_IMPLEMENTATION.md
+├── server/
+│   ├── analysis.ts
+│   ├── index.ts
+│   └── sbom.ts
+├── src/
+│   ├── components/
+│   ├── data/
+│   ├── services/api.ts
+│   ├── views/
+│   └── App.tsx
+├── tests/
+├── package.json
+└── vite.config.ts
+```
+
+## Original Proposed Layout (not present in this repository)
 
 CyberDomino/
 |
@@ -1161,7 +1171,11 @@ CyberDomino/
 
 ---
 
-# Local Setup
+# Historical Setup Proposal (Superseded)
+
+> The following setup, deployment, and testing sections describe a previous
+> proposal and reference Python/FastAPI and folders that are not part of this
+> implementation. Use [Current Local Setup](#current-local-setup) above.
 
 ## Requirements
 

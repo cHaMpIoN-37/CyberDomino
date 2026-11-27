@@ -1,10 +1,10 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   MOCK_NODES,
   MOCK_LINKS,
   ECOSYSTEM_STATS
 } from './data/mockDataset';
-import { GraphNode, EcosystemStats } from './types';
+import { GraphNode, SBOMAnalysis } from './types';
 import { Sidebar } from './components/layout/Sidebar';
 import { TopHeader } from './components/layout/TopHeader';
 import { OverviewView } from './views/OverviewView';
@@ -18,11 +18,25 @@ import { DependencyDrawer } from './components/common/DependencyDrawer';
 import { ExplainRiskModal } from './components/common/ExplainRiskModal';
 import { UploadSBOMModal } from './components/common/UploadSBOMModal';
 import { DemoGuideModal } from './components/common/DemoGuideModal';
+import { AuthScreen } from './components/common/AuthScreen';
+import {
+  ApiError,
+  currentUser as fetchCurrentUser,
+  fetchSBOM,
+  listSBOMs,
+  logout as logoutUser,
+  UNAUTHORIZED_EVENT,
+  type AuthenticatedUser,
+} from './services/api';
 
 export default function App() {
+  const [user, setUser] = useState<AuthenticatedUser | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<string>('overview');
-  const [nodes, setNodes] = useState<GraphNode[]>(MOCK_NODES);
-  const [links] = useState(MOCK_LINKS);
+  const [analysis, setAnalysis] = useState<SBOMAnalysis | null>(null);
+  const nodes = analysis?.nodes || MOCK_NODES;
+  const links = analysis?.links || MOCK_LINKS;
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isExplainModalOpen, setIsExplainModalOpen] = useState(false);
@@ -31,23 +45,70 @@ export default function App() {
   const [isDemoGuideOpen, setIsDemoGuideOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
-  // Active simulated ecosystem risk (default 92, reducible to 31 in Mitigation Center)
-  const [ecosystemRiskScore, setEcosystemRiskScore] = useState<number>(92);
-  const [isMitigated, setIsMitigated] = useState<boolean>(false);
+  const restoreLatestAnalysis = async () => {
+    const saved = await listSBOMs();
+    if (saved.analyses[0]) setAnalysis(await fetchSBOM(saved.analyses[0].id));
+  };
 
-  // Compute dynamic stats based on mitigation
-  const currentStats: EcosystemStats = useMemo(() => {
-    if (isMitigated) {
-      return {
-        ...ECOSYSTEM_STATS,
-        riskExposureLevel: 'LOW',
-        riskExposureTrend: '↓ 66% with intervention',
-        criticalNodesCount: 2,
-        vulnerabilitiesImmediate: 1,
-      };
+  useEffect(() => {
+    let active = true;
+    const handleUnauthorized = () => {
+      setUser(null);
+      setAnalysis(null);
+      setAuthError(null);
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
+    const restoreSession = async () => {
+      try {
+        const session = await fetchCurrentUser();
+        if (!active) return;
+        setUser(session.user);
+        try {
+          await restoreLatestAnalysis();
+        } catch (error) {
+          if (active) {
+            setAuthError(error instanceof Error ? error.message : 'Saved analyses could not be loaded.');
+          }
+        }
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          if (active) setUser(null);
+        } else if (active) {
+          setAuthError(error instanceof Error ? error.message : 'Authentication service is unavailable.');
+        }
+      } finally {
+        if (active) setAuthLoading(false);
+      }
+    };
+    void restoreSession();
+    return () => {
+      active = false;
+      window.removeEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
+    };
+  }, []);
+
+  const handleAuthenticated = async (authenticatedUser: AuthenticatedUser) => {
+    setUser(authenticatedUser);
+    setAuthError(null);
+    try {
+      await restoreLatestAnalysis();
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Saved analyses could not be loaded.');
     }
-    return ECOSYSTEM_STATS;
-  }, [isMitigated]);
+  };
+
+  const handleLogout = async () => {
+    try {
+      await logoutUser();
+      setUser(null);
+      setAnalysis(null);
+      setAuthError(null);
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Sign out failed.');
+    }
+  };
+
+  const currentStats = analysis?.stats || ECOSYSTEM_STATS;
 
   // Handle node selection from graph or list
   const handleSelectNode = (node: GraphNode) => {
@@ -70,33 +131,25 @@ export default function App() {
   };
 
   // Cross-view shortcuts
-  const handleNavigateToSimulator = (targetNode?: GraphNode) => {
-    if (targetNode) {
-      setSelectedNode(targetNode);
-    }
+  const handleNavigateToSimulator = (target?: GraphNode | string) => {
+    const targetNode = typeof target === 'string'
+      ? nodes.find((node) => node.id === target)
+      : target;
+    if (targetNode) setSelectedNode(targetNode);
     setActiveView('ripple-simulator');
     setIsDrawerOpen(false);
   };
 
-  const handleNavigateToMitigation = () => {
+  const handleNavigateToMitigation = (_targetNodeId?: string) => {
     setActiveView('mitigation-center');
     setIsDrawerOpen(false);
   };
 
-  // Handle simulated mitigation trigger
-  const handleApplyMitigation = () => {
-    setIsMitigated(true);
-    setEcosystemRiskScore(31);
-  };
-
-  const handleResetMitigation = () => {
-    setIsMitigated(false);
-    setEcosystemRiskScore(92);
-  };
-
-  // Ingested SBOM handler
-  const handleSBOMUploaded = (newCount: number) => {
-    // Notify user
+  const handleSBOMUploaded = (uploadedAnalysis: SBOMAnalysis) => {
+    setAnalysis(uploadedAnalysis);
+    setSelectedNode(null);
+    setIsDrawerOpen(false);
+    setActiveView('overview');
   };
 
   // Demo Guide 8-step executor
@@ -170,11 +223,26 @@ export default function App() {
     },
     settings: {
       title: 'Settings & Algorithms',
-      subtitle: 'Calibrate EPSS, KEV exploitation, and downstream depth consequence multipliers.',
+      subtitle: 'Review the scoring model and intelligence sources used by SBOM analysis.',
     },
   };
 
   const currentMeta = viewMeta[activeView] || viewMeta.overview;
+
+  if (authLoading) {
+    return <main className="min-h-screen bg-[#070B12] text-slate-300 grid place-items-center">Loading secure workspace...</main>;
+  }
+  if (!user && authError) {
+    return (
+      <main className="min-h-screen bg-[#070B12] text-slate-100 flex flex-col items-center justify-center gap-4 p-6 text-center">
+        <p role="alert" className="text-sm text-red-300">{authError}</p>
+        <button onClick={() => window.location.reload()} className="rounded border border-[#263244] px-4 py-2 text-sm text-cyan-300">
+          Retry connection
+        </button>
+      </main>
+    );
+  }
+  if (!user) return <AuthScreen onAuthenticated={(authenticatedUser) => void handleAuthenticated(authenticatedUser)} />;
 
   return (
     <div className="flex h-screen w-screen bg-[#070B12] text-slate-100 overflow-hidden font-sans select-none">
@@ -196,16 +264,40 @@ export default function App() {
           onOpenUploadSBOM={() => setIsUploadModalOpen(true)}
           onSelectNodeByName={handleSelectNodeByName}
           availableNodes={nodes}
+          findings={analysis?.findings}
+          analyzedAt={analysis?.analyzedAt}
           onToggleMobileMenu={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+          userEmail={user.email}
+          onLogout={() => void handleLogout()}
         />
 
         {/* Dynamic View Scroll Area */}
         <main className="flex-1 overflow-y-auto px-3 sm:px-6 py-3 sm:py-5 cyber-scrollbar">
+          {authError && (
+            <div role="alert" className="mb-4 rounded border border-amber-500/30 bg-amber-950/20 px-3 py-2 text-xs text-amber-200">
+              {authError}
+            </div>
+          )}
+          {analysis && (
+            <div
+              role="status"
+              className={`mb-4 rounded border px-3 py-2 text-xs ${
+                analysis.enrichmentStatus === 'completed'
+                  ? 'border-emerald-500/30 bg-emerald-950/20 text-emerald-200'
+                  : 'border-amber-500/30 bg-amber-950/20 text-amber-200'
+              }`}
+            >
+              {analysis.name} · {analysis.format.toUpperCase()} · OSV enrichment: {analysis.enrichmentStatus}.
+              {analysis.enrichmentStatus !== 'completed' &&
+                ' Components without a completed vulnerability check remain unassessed.'}
+            </div>
+          )}
           {activeView === 'overview' && (
             <OverviewView
               stats={currentStats}
               nodes={nodes}
               links={links}
+              recommendations={analysis?.recommendations || []}
               onSelectNode={handleSelectNode}
               onNavigateToSimulator={handleNavigateToSimulator}
               onNavigateToMitigation={handleNavigateToMitigation}
@@ -230,12 +322,16 @@ export default function App() {
               nodes={nodes}
               onSelectNode={handleSelectNode}
               onSimulate={handleNavigateToSimulator}
+              onMitigate={handleNavigateToMitigation}
+              onExplainRisk={handleOpenExplainRisk}
             />
           )}
 
           {activeView === 'ripple-simulator' && (
             <RippleSimulatorView
               nodes={nodes}
+              links={links}
+              analysisId={analysis?.id}
               selectedNode={selectedNode}
               onSelectNode={handleSelectNode}
               onNavigateToMitigation={handleNavigateToMitigation}
@@ -245,18 +341,17 @@ export default function App() {
           {activeView === 'mitigation-center' && (
             <MitigationCenterView
               nodes={nodes}
-              ecosystemRiskScore={ecosystemRiskScore}
-              isMitigated={isMitigated}
-              onApplyMitigation={handleApplyMitigation}
-              onResetMitigation={handleResetMitigation}
+              recommendations={analysis?.recommendations || []}
+              stats={currentStats}
+              analysisId={analysis?.id}
+              enrichmentStatus={analysis?.enrichmentStatus}
               onSelectNode={handleSelectNode}
             />
           )}
 
           {activeView === 'reports' && (
             <ReportsView
-              stats={currentStats}
-              nodes={nodes}
+              analysis={analysis}
             />
           )}
 

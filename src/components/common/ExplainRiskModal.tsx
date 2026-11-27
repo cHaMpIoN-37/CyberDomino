@@ -19,16 +19,21 @@ export const ExplainRiskModal: React.FC<ExplainRiskModalProps> = ({
   onMitigate,
 }) => {
   if (!isOpen || !node) return null;
+  const riskAssessed = node.riskAssessmentStatus !== 'unavailable';
 
   const signals = [
     {
       num: '01',
-      title: 'Exploitability Signal',
+      title: 'Vulnerability Evidence',
       icon: ShieldAlert,
-      value: `EPSS ${(node.epss * 100).toFixed(0)}% • ${node.inKev ? 'CISA KEV Listed' : 'Unlisted KEV'}`,
+      value: !riskAssessed
+        ? 'Not available'
+        : node.vulnerabilityCount > 0
+          ? `${node.vulnerabilityCount} recorded finding(s)`
+          : 'No matching advisory returned',
       description: node.explanation.exploitability,
-      impact: node.epss > 0.5 ? 'CRITICAL WEIGHT' : 'ELEVATED WEIGHT',
-      barPercent: Math.min(100, node.epss * 120),
+      impact: riskAssessed ? (node.vulnerabilityCount > 0 ? 'FINDING PRESENT' : 'NO MATCH FOUND') : 'UNKNOWN',
+      barPercent: riskAssessed ? Math.min(100, node.vulnerabilityCount * 25) : 0,
     },
     {
       num: '02',
@@ -43,10 +48,18 @@ export const ExplainRiskModal: React.FC<ExplainRiskModalProps> = ({
       num: '03',
       title: 'Target Criticality',
       icon: Server,
-      value: `${node.criticalServicesCount} Tier-1 critical business services`,
+      value: node.criticalityAvailable === false
+        ? 'Business criticality not supplied'
+        : `${node.criticalServicesCount} critical business services`,
       description: node.explanation.criticality,
-      impact: node.criticalServicesCount >= 2 ? 'REVENUE CRITICAL' : 'STANDARD',
-      barPercent: Math.min(100, (node.criticalServicesCount / 3) * 100),
+      impact: node.criticalityAvailable === false
+        ? 'UNKNOWN'
+        : node.criticalServicesCount >= 2
+          ? 'HIGH CRITICALITY'
+          : 'STANDARD',
+      barPercent: node.criticalityAvailable === false
+        ? 0
+        : Math.min(100, (node.criticalServicesCount / 3) * 100),
     },
     {
       num: '04',
@@ -61,10 +74,10 @@ export const ExplainRiskModal: React.FC<ExplainRiskModalProps> = ({
       num: '05',
       title: 'Blast Radius Exposure',
       icon: Lock,
-      value: `${node.applicationsAffectedCount} Applications Exposed`,
+      value: `${node.applicationsAffectedCount} downstream application(s)`,
       description: node.explanation.exposure,
-      impact: 'HIGH EXPOSURE',
-      barPercent: 90,
+      impact: node.applicationsAffectedCount > 0 ? 'APPLICATIONS REACHED' : 'NO APPLICATION PATH',
+      barPercent: Math.min(100, node.applicationsAffectedCount * 20),
     },
   ];
 
@@ -83,13 +96,18 @@ export const ExplainRiskModal: React.FC<ExplainRiskModalProps> = ({
             <div>
               <div className="flex items-center gap-2.5">
                 <h3 className="text-base font-semibold text-slate-100 font-display">
-                  WHY IS RIPPLE RISK {node.rippleRisk}?
+                  {riskAssessed ? `WHY IS THE RISK ESTIMATE ${node.rippleRisk}?` : 'RISK SCORE NOT ASSESSED'}
                 </h3>
                 <RiskBadge level={node.risk} size="sm" />
               </div>
               <p className="text-xs text-slate-400 font-mono mt-0.5">
                 Target: <span className="text-cyan-400 font-medium">{node.name}</span> v{node.version} ({node.type.replace('_', ' ')})
               </p>
+              {riskAssessed && (
+                <p className="mt-1 text-[10px] font-mono uppercase tracking-wide text-amber-300">
+                  Estimated score · not an industry-standard rating
+                </p>
+              )}
             </div>
           </div>
           <button
@@ -112,6 +130,17 @@ export const ExplainRiskModal: React.FC<ExplainRiskModalProps> = ({
               "{node.explanation.summary}"
             </p>
           </div>
+
+          {node.explanation.evidence && node.explanation.evidence.length > 0 && (
+            <section className="rounded-md border border-amber-500/20 bg-amber-950/10 p-4">
+              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-amber-200">
+                Evidence and scoring caveat
+              </h4>
+              <ul className="list-disc space-y-1 pl-4 text-xs leading-relaxed text-slate-300">
+                {node.explanation.evidence.map((evidence) => <li key={evidence}>{evidence}</li>)}
+              </ul>
+            </section>
+          )}
 
           {/* 5 Contributing Signals */}
           <div className="space-y-3">
@@ -167,10 +196,10 @@ export const ExplainRiskModal: React.FC<ExplainRiskModalProps> = ({
           {/* Consequence conclusion banner */}
           <div className="p-3 rounded bg-blue-950/30 border border-blue-500/30 text-xs text-blue-300 flex items-center justify-between">
             <span>
-              Combined, these multi-tier structural signals elevate this component above isolated CVSS ratings.
+              The score uses only the source-provided findings and dependency relationships shown above. Missing signals are not treated as negative evidence.
             </span>
             <span className="font-mono text-cyan-300 font-semibold shrink-0 ml-2">
-              Ripple Score: {node.rippleRisk}/100
+              {riskAssessed ? `Ripple Score: ${node.rippleRisk}/100` : 'Ripple Score: N/A'}
             </span>
           </div>
         </div>

@@ -2,7 +2,8 @@ import React from 'react';
 import {
   GraphNode,
   GraphLink,
-  EcosystemStats
+  EcosystemStats,
+  MitigationRecommendation
 } from '../types';
 import { DependencyGraph } from '../components/graph/DependencyGraph';
 import {
@@ -23,6 +24,7 @@ interface OverviewViewProps {
   stats: EcosystemStats;
   nodes: GraphNode[];
   links: GraphLink[];
+  recommendations: MitigationRecommendation[];
   onSelectNode: (node: GraphNode) => void;
   onNavigateToSimulator: (nodeId?: string) => void;
   onNavigateToMitigation: () => void;
@@ -33,11 +35,26 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   stats,
   nodes,
   links,
+  recommendations,
   onSelectNode,
   onNavigateToSimulator,
   onNavigateToMitigation,
   onNavigateToRiskIntel,
 }) => {
+  const firstDependency = nodes.find(
+    (node) => node.type === 'direct_dep' || node.type === 'transitive_dep',
+  );
+  const packageNodes = nodes.filter(
+    (node) => node.type === 'direct_dep' || node.type === 'transitive_dep',
+  );
+  const highestRiskNode = [...packageNodes].sort(
+    (a, b) =>
+      Number(b.riskAssessmentStatus !== 'unavailable') -
+        Number(a.riskAssessmentStatus !== 'unavailable') ||
+      b.rippleRisk - a.rippleRisk ||
+      b.dependentsCount - a.dependentsCount,
+  )[0];
+  const topRecommendation = recommendations[0];
   const kpis = [
     {
       label: 'DEPENDENCIES',
@@ -134,7 +151,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
         <div className="w-full sm:w-auto flex items-center justify-end">
           <button
-            onClick={() => onNavigateToSimulator('dep-follow-redirects')}
+            onClick={() => onNavigateToSimulator(firstDependency?.id)}
+            disabled={!firstDependency}
             className="w-full sm:w-auto justify-center px-3 py-2 sm:py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-xs font-mono font-semibold transition-colors flex items-center gap-1.5 shadow-md shadow-blue-600/20"
           >
             <Activity className="w-3.5 h-3.5" />
@@ -199,7 +217,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </p>
           </div>
           <div className="flex items-center gap-2 text-[10px] sm:text-xs font-mono text-slate-400">
-            <span>Showing 184 packages across 5 tiers</span>
+            <span>
+              {nodes.length} components · {links.length} dependency links · {nodes.reduce((maxDepth, node) => Math.max(maxDepth, node.propagationDepth), 0)} maximum dependency depth
+            </span>
           </div>
         </div>
 
@@ -215,31 +235,43 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
       {/* Bottom Row: Critical Hotspots & Quick Simulator Callouts */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 sm:gap-4">
-        {/* Hotspot 1: follow-redirects alert */}
+        {/* Highest-risk component from current data */}
         <div className="p-4 rounded-lg bg-[#111925] border border-red-500/30 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-2">
               <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-red-400 flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-                HIGHEST CONSEQUENCE NODE
+                HIGHEST PRIORITY COMPONENT
               </span>
-              <RiskBadge level="CRITICAL" size="sm" />
+              <RiskBadge level={highestRiskNode?.risk || 'UNKNOWN'} size="sm" />
             </div>
             <h3 className="text-sm font-bold text-slate-100 font-mono">
-              follow-redirects <span className="text-slate-400 font-normal">v1.15.9</span>
+              {highestRiskNode?.name || 'No package components'}
+              {highestRiskNode && <span className="text-slate-400 font-normal"> v{highestRiskNode.version}</span>}
             </h3>
             <p className="text-xs text-slate-300 mt-2 leading-relaxed">
-              Reaches <strong className="text-cyan-300">17 downstream packages</strong> and{' '}
-              <strong className="text-red-400">3 business-critical services</strong> (Checkout, Payment API, Auth).
+              {highestRiskNode?.riskAssessmentStatus === 'unavailable'
+                ? 'Vulnerability intelligence is unavailable for this component; the displayed position is based on graph reach only.'
+                : highestRiskNode
+                  ? `Reaches ${highestRiskNode.dependentsCount} downstream components and ${highestRiskNode.applicationsAffectedCount} application(s).`
+                  : 'Upload an SBOM containing packages to calculate downstream impact.'}
             </p>
           </div>
 
           <div className="mt-4 pt-3 border-t border-[#263244] flex items-center justify-between">
             <span className="font-mono text-xs text-slate-400">
-              Ripple Score: <strong className="text-red-400 text-sm">92/100</strong>
+              Modeled score:{' '}
+              <strong className="text-red-400 text-sm">
+                {highestRiskNode?.riskAssessmentStatus === 'unavailable'
+                  ? 'Not assessed'
+                  : highestRiskNode
+                    ? `${highestRiskNode.rippleRisk}/100`
+                    : 'N/A'}
+              </strong>
             </span>
             <button
-              onClick={() => onNavigateToSimulator('dep-follow-redirects')}
+              onClick={() => highestRiskNode && onNavigateToSimulator(highestRiskNode.id)}
+              disabled={!highestRiskNode}
               className="px-2.5 py-1 rounded bg-red-950/60 hover:bg-red-900/60 border border-red-500/40 text-red-300 text-xs font-mono font-semibold transition-colors flex items-center gap-1"
             >
               Simulate Ripple
@@ -248,28 +280,31 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </div>
 
-        {/* Hotspot 2: Mitigation ROI Highlight */}
+        {/* Best supported mitigation recommendation */}
         <div className="p-4 rounded-lg bg-[#111925] border border-cyan-500/30 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-2">
               <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-cyan-400">
-                HIGHEST RISK REDUCTION ROI
+                TOP EVIDENCE-BACKED RECOMMENDATION
               </span>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-500/30">
-                -66% EXPOSURE
-              </span>
+              {topRecommendation && <RiskBadge level={topRecommendation.priority} size="sm" />}
             </div>
             <h3 className="text-sm font-bold text-slate-100 font-display">
-              Single-Package Upgrade Vector
+              {topRecommendation?.packageName || 'No recommendation available'}
             </h3>
             <p className="text-xs text-slate-300 mt-2 leading-relaxed">
-              Patching <strong>follow-redirects to v1.15.11</strong> protects 6 applications and drops ecosystem risk from <strong className="text-red-400">92</strong> to <strong className="text-emerald-400">31</strong> with 1 code change.
+              {topRecommendation
+                ? `${topRecommendation.reason} ${topRecommendation.expectedBenefit}`
+                : 'No package-specific recommendation is available from the current source data.'}
             </p>
           </div>
 
           <div className="mt-4 pt-3 border-t border-[#263244] flex items-center justify-between">
             <span className="font-mono text-xs text-slate-400">
-              Effort: <strong className="text-slate-200">1 Package Change</strong>
+              Version evidence:{' '}
+              <strong className="text-slate-200">
+                {topRecommendation?.recommendedVersion || 'Not provided'}
+              </strong>
             </span>
             <button
               onClick={onNavigateToMitigation}
@@ -281,7 +316,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </div>
 
-        {/* Hotspot 3: Prioritized Consequence Table Link */}
+        {/* Prioritized risk table link */}
         <div className="p-4 rounded-lg bg-[#111925] border border-[#263244] flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-2">
@@ -289,14 +324,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 PRIORITIZATION ENGINE
               </span>
               <span className="text-[10px] font-mono text-slate-400">
-                7 Monitored
+                {packageNodes.filter((node) => node.riskAssessmentStatus !== 'unavailable').length} assessed
               </span>
             </div>
             <h3 className="text-sm font-bold text-slate-100 font-display">
-              Ecosystem Risk vs CVSS Severity
+              Dependency reach and advisory severity
             </h3>
             <p className="text-xs text-slate-300 mt-2 leading-relaxed">
-              Why protobufjs (CVSS 9.8) is ranked lower priority (Ripple 38) than follow-redirects (CVSS 8.1, Ripple 92) based on structural blast radius.
+              Scores use the available source-provided severity and graph relationships. Unavailable intelligence is not reported as zero risk.
             </p>
           </div>
 

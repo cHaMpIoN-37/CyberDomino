@@ -34,8 +34,8 @@ export const DependencyGraphView: React.FC<DependencyGraphViewProps> = ({
   onMitigate,
   onExplainRisk,
 }) => {
-  // Default to follow-redirects if none selected
-  const activeNode = selectedNode || nodes.find((n) => n.id === 'dep-follow-redirects') || nodes[0];
+  const activeNode = selectedNode || nodes[0];
+  const riskAssessed = activeNode.riskAssessmentStatus !== 'unavailable';
 
   return (
     <div className="space-y-4 pb-6">
@@ -53,7 +53,7 @@ export const DependencyGraphView: React.FC<DependencyGraphViewProps> = ({
 
         <div className="flex items-center gap-2">
           <span className="text-[11px] font-mono text-slate-400 bg-[#111925] border border-[#263244] px-2.5 py-1 rounded">
-            Selected: <strong className="text-cyan-400">{activeNode.name}</strong> (Risk {activeNode.rippleRisk}/100)
+            Selected: <strong className="text-cyan-400">{activeNode.name}</strong> (Risk {riskAssessed ? `${activeNode.rippleRisk}/100` : 'not assessed'})
           </span>
         </div>
       </div>
@@ -96,8 +96,8 @@ export const DependencyGraphView: React.FC<DependencyGraphViewProps> = ({
                   Ripple Risk Score
                 </span>
                 <span className="text-2xl font-mono font-bold text-slate-100 block">
-                  {activeNode.rippleRisk}
-                  <span className="text-xs text-slate-400 font-normal"> / 100</span>
+                  {riskAssessed ? activeNode.rippleRisk : 'N/A'}
+                  {riskAssessed && <span className="text-xs text-slate-400 font-normal"> / 100</span>}
                 </span>
                 <button
                   onClick={() => onExplainRisk(activeNode)}
@@ -107,7 +107,7 @@ export const DependencyGraphView: React.FC<DependencyGraphViewProps> = ({
                   Why is this risk score?
                 </button>
               </div>
-              <RiskGauge score={activeNode.rippleRisk} size={76} showCategory={false} label="" />
+              <RiskGauge score={activeNode.rippleRisk} assessed={riskAssessed} size={76} showCategory={false} label="" />
             </div>
 
             {/* Technical Attributes Table */}
@@ -143,28 +143,32 @@ export const DependencyGraphView: React.FC<DependencyGraphViewProps> = ({
               <div className="flex items-center justify-between text-slate-300">
                 <span className="text-slate-500">Known Vulnerabilities:</span>
                 <span className="font-semibold text-red-400">
-                  {activeNode.vulnerabilityCount} CVEs
+                  {activeNode.riskAssessmentStatus === 'unavailable'
+                    ? 'Unavailable'
+                    : `${activeNode.vulnerabilityCount} findings`}
                 </span>
               </div>
 
               <div className="flex items-center justify-between text-slate-300">
                 <span className="text-slate-500">CVSS Base:</span>
                 <span className="font-semibold text-amber-400">
-                  {activeNode.cvss > 0 ? activeNode.cvss.toFixed(1) : '0.0'}
+                  {activeNode.cvss !== null && activeNode.cvss > 0 ? activeNode.cvss.toFixed(1) : 'N/A'}
                 </span>
               </div>
 
               <div className="flex items-center justify-between text-slate-300">
                 <span className="text-slate-500">EPSS Exploit Prob:</span>
                 <span className="font-semibold text-cyan-300">
-                  {(activeNode.epss * 100).toFixed(0)}%
+                  {activeNode.epss === null ? 'N/A' : `${(activeNode.epss * 100).toFixed(0)}%`}
                 </span>
               </div>
 
               <div className="flex items-center justify-between text-slate-300">
                 <span className="text-slate-500">CISA KEV Status:</span>
                 <span>
-                  {activeNode.inKev ? (
+                  {activeNode.inKev === undefined ? (
+                    <span className="text-slate-400 text-[11px]">Not checked</span>
+                  ) : activeNode.inKev ? (
                     <span className="px-1.5 py-0.5 rounded bg-red-950 text-red-300 text-[10px] font-bold border border-red-500/40">
                       YES (Exploited)
                     </span>

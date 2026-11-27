@@ -179,6 +179,8 @@ export const DependencyGraph: React.FC<DependencyGraphProps> = ({
         return { border: '#F97316', fill: '#1E1612', text: '#FDBA74', glow: 'rgba(249, 115, 22, 0.35)' };
       case 'MEDIUM':
         return { border: '#F59E0B', fill: '#1A1811', text: '#FCD34D', glow: 'rgba(245, 158, 11, 0.3)' };
+      case 'UNKNOWN':
+        return { border: '#64748B', fill: '#111827', text: '#94A3B8', glow: 'rgba(100, 116, 139, 0.2)' };
       case 'LOW':
       default:
         return { border: '#22C55E', fill: '#0E1A14', text: '#86EFAC', glow: 'rgba(34, 197, 94, 0.25)' };
@@ -633,7 +635,7 @@ export const DependencyGraph: React.FC<DependencyGraphProps> = ({
                     fontWeight="700"
                     pointerEvents="none"
                   >
-                    {node.rippleRisk}
+                    {node.riskAssessmentStatus === 'unavailable' ? '?' : node.rippleRisk}
                   </text>
 
                   {/* KEV or Critical Indicator Dot */}

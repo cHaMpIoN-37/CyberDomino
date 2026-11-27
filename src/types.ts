@@ -1,4 +1,4 @@
-export type RiskLevel = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+export type RiskLevel = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'UNKNOWN';
 
 export type NodeType = 
   | 'application' 
@@ -13,13 +13,16 @@ export interface GraphNode {
   type: NodeType;
   risk: RiskLevel;
   rippleRisk: number; // 0 - 100
-  cvss: number; // 0 - 10
-  epss: number; // 0.0 - 1.0 (e.g., 0.74)
-  inKev: boolean; // Known Exploited Vulnerabilities catalog
+  riskScoreKind?: 'estimated' | 'not_assessed';
+  cvss: number | null;
+  epss: number | null;
+  inKev?: boolean;
+  riskAssessmentStatus?: 'assessed' | 'unavailable';
   dependentsCount: number; // Downstream reach
   dependenciesCount: number; // Upstream
   propagationDepth: number;
   criticalServicesCount: number;
+  criticalityAvailable?: boolean;
   applicationsAffectedCount: number;
   license: string;
   ecosystem: string;
@@ -34,6 +37,7 @@ export interface GraphNode {
     criticality: string;
     propagation: string;
     exposure: string;
+    evidence?: string[];
   };
   // Coords for deterministic graph layout
   x?: number;
@@ -100,4 +104,65 @@ export interface EcosystemStats {
   riskExposureLevel: RiskLevel;
   riskExposureTrend: string;
   ecosystemRiskScore: number;
+}
+
+export interface VulnerabilityFinding {
+  id: string;
+  packageId: string;
+  packageName: string;
+  packageVersion: string;
+  source: 'SBOM' | 'OSV';
+  severity: string | null;
+  cvss: number | null;
+  summary: string;
+  aliases: string[];
+  references: string[];
+  fixedVersions: string[];
+}
+
+export interface MitigationRecommendation {
+  packageId: string;
+  packageName: string;
+  currentVersion: string;
+  recommendedVersion: string | null;
+  priority: RiskLevel;
+  reason: string;
+  expectedBenefit: string;
+  evidence: string[];
+}
+
+export interface SBOMAnalysis {
+  id: string;
+  name: string;
+  format: 'cyclonedx' | 'spdx';
+  analyzedAt: string;
+  nodes: GraphNode[];
+  links: GraphLink[];
+  findings: VulnerabilityFinding[];
+  recommendations: MitigationRecommendation[];
+  stats: EcosystemStats;
+  enrichmentStatus: 'pending' | 'completed' | 'partial' | 'failed';
+  enrichment: {
+    packagesEligible: number;
+    packagesChecked: number;
+    packagesFailed: number;
+    packagesSkipped: number;
+    batchesAttempted: number;
+    batchesFailed: number;
+    failureReason: 'upstream_unavailable' | 'partial_upstream_failure' | null;
+  };
+  warnings: string[];
+}
+
+export interface SimulationResult {
+  scenario: 'compromised' | 'patched';
+  target: GraphNode;
+  impactedNodes: GraphNode[];
+  affectedApplications: GraphNode[];
+  paths: Array<{ target: GraphNode; nodes: GraphNode[] }>;
+  maximumDepth: number;
+  baselineRiskScore: number;
+  scenarioRiskScore: number;
+  riskReductionPercentage: number | null;
+  explanation: string;
 }

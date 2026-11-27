@@ -41,6 +41,12 @@ export const RiskBadge: React.FC<RiskBadgeProps> = ({
       border: 'border-emerald-500/30',
       dot: 'bg-emerald-500',
     },
+    UNKNOWN: {
+      bg: 'bg-slate-500/10',
+      text: 'text-slate-400',
+      border: 'border-slate-500/30',
+      dot: 'bg-slate-500',
+    },
     KEV: {
       bg: 'bg-red-950/60',
       text: 'text-red-300',

@@ -37,6 +37,7 @@ export const DependencyDrawer: React.FC<DependencyDrawerProps> = ({
   onViewChain,
 }) => {
   if (!isOpen || !node) return null;
+  const riskAssessed = node.riskAssessmentStatus !== 'unavailable';
 
   return (
     <aside
@@ -88,15 +89,15 @@ export const DependencyDrawer: React.FC<DependencyDrawerProps> = ({
               </button>
             </div>
             <p className="text-slate-400 text-[11px] max-w-[220px] leading-tight">
-              Ecosystem consequence based on exploitability, reach, criticality and propagation.
+              Estimated prioritization score from source evidence and SBOM reach; it is not an industry-standard rating.
             </p>
             <div className="pt-2">
               <span className="font-mono text-xs px-2 py-0.5 rounded bg-red-950/40 border border-red-500/30 text-red-300 font-semibold">
-                {node.rippleRisk >= 85 ? 'IMMEDIATE ECOSYSTEM THREAT' : 'MONITORED COMPONENT'}
+                {!riskAssessed ? 'RISK NOT ASSESSED' : node.rippleRisk >= 85 ? 'HIGH PRIORITY FINDING' : 'ASSESSED COMPONENT'}
               </span>
             </div>
           </div>
-          <RiskGauge score={node.rippleRisk} size={88} showCategory={false} label="" />
+          <RiskGauge score={node.rippleRisk} assessed={riskAssessed} size={88} showCategory={false} label="" />
         </div>
 
         {/* IDENTITY */}
@@ -162,25 +163,31 @@ export const DependencyDrawer: React.FC<DependencyDrawerProps> = ({
             <div className="flex items-center justify-between">
               <span className="text-slate-400">Known Vulnerabilities:</span>
               <span className="font-mono font-semibold text-slate-200">
-                {node.vulnerabilityCount > 0 ? `${node.vulnerabilityCount} Reported` : '0 Clean'}
+                {!riskAssessed
+                  ? 'Unavailable'
+                  : node.vulnerabilityCount > 0
+                    ? `${node.vulnerabilityCount} Reported`
+                    : 'No matching advisories'}
               </span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-slate-400">CVSS Base Score:</span>
               <span className="font-mono font-bold text-amber-400">
-                {node.cvss > 0 ? node.cvss.toFixed(1) : 'N/A'}
+                {node.cvss !== null && node.cvss > 0 ? node.cvss.toFixed(1) : 'N/A'}
               </span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-slate-400">EPSS Exploit Likelihood:</span>
               <span className="font-mono font-bold text-cyan-400">
-                {(node.epss * 100).toFixed(0)}% (Percentile)
+                {node.epss === null ? 'Not available' : `${(node.epss * 100).toFixed(0)}%`}
               </span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-slate-400">CISA KEV Catalog:</span>
               <span className="font-mono font-semibold">
-                {node.inKev ? (
+                {node.inKev === undefined ? (
+                  <span className="text-slate-400">Not checked</span>
+                ) : node.inKev ? (
                   <span className="px-2 py-0.5 rounded bg-red-950/60 border border-red-500/40 text-red-400">
                     YES (Active Exploitation)
                   </span>
@@ -217,7 +224,9 @@ export const DependencyDrawer: React.FC<DependencyDrawerProps> = ({
             </div>
             <div className="p-2.5 rounded bg-[#151E2B] border border-[#263244] flex items-center justify-between">
               <span className="text-slate-400">Tier-1 Critical Services:</span>
-              <span className="text-red-400 font-bold">{node.criticalServicesCount} Services</span>
+              <span className="text-red-400 font-bold">
+                {node.criticalityAvailable === false ? 'Not provided' : `${node.criticalServicesCount} Services`}
+              </span>
             </div>
             {node.dataSensitivity && (
               <div className="p-2.5 rounded bg-red-950/20 border border-red-500/30">

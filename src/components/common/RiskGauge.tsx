@@ -6,6 +6,7 @@ interface RiskGaugeProps {
   label?: string;
   showCategory?: boolean;
   comparativeScore?: number; // e.g. for counterfactual before / after
+  assessed?: boolean;
 }
 
 export const RiskGauge: React.FC<RiskGaugeProps> = ({
@@ -14,6 +15,7 @@ export const RiskGauge: React.FC<RiskGaugeProps> = ({
   label = 'Ripple Risk',
   showCategory = true,
   comparativeScore,
+  assessed = true,
 }) => {
   const strokeWidth = 8;
   const radius = (size - strokeWidth) / 2;
@@ -34,7 +36,7 @@ export const RiskGauge: React.FC<RiskGaugeProps> = ({
     return 'LOW';
   };
 
-  const primaryColor = getColor(score);
+  const primaryColor = assessed ? getColor(score) : '#64748B';
 
   return (
     <div className="flex flex-col items-center justify-center relative">
@@ -57,7 +59,7 @@ export const RiskGauge: React.FC<RiskGaugeProps> = ({
             stroke={primaryColor}
             strokeWidth={strokeWidth}
             strokeDasharray={circumference}
-            strokeDashoffset={strokeDashoffset}
+            strokeDashoffset={assessed ? strokeDashoffset : circumference}
             strokeLinecap="round"
             fill="transparent"
             className="transition-all duration-700 ease-out"
@@ -83,7 +85,7 @@ export const RiskGauge: React.FC<RiskGaugeProps> = ({
         {/* Center label & score */}
         <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
           <span className="font-mono text-2xl font-bold tracking-tight text-slate-100">
-            {score}
+            {assessed ? score : 'N/A'}
           </span>
           <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
             / 100
@@ -99,7 +101,7 @@ export const RiskGauge: React.FC<RiskGaugeProps> = ({
               className="text-[11px] font-mono font-bold tracking-wider"
               style={{ color: primaryColor }}
             >
-              {getCategory(score)}
+              {assessed ? getCategory(score) : 'NOT ASSESSED'}
             </span>
           )}
         </div>

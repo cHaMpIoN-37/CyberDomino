@@ -1,419 +1,330 @@
-import React, { useState } from 'react';
-import { GraphNode } from '../types';
+import React, { useEffect, useState } from 'react';
+import { Activity, AlertTriangle, ArrowRight, Loader2, Play, RotateCcw, ShieldAlert, Sparkles, Wrench } from 'lucide-react';
+import type { GraphLink, GraphNode, SimulationResult } from '../types';
 import { DependencyGraph } from '../components/graph/DependencyGraph';
-import { MOCK_NODES, MOCK_LINKS } from '../data/mockDataset';
-import {
-  Play,
-  RotateCcw,
-  ShieldAlert,
-  Activity,
-  Zap,
-  CheckCircle2,
-  AlertTriangle,
-  ArrowRight,
-  Sliders,
-  Sparkles,
-  Wrench
-} from 'lucide-react';
 import { RiskBadge } from '../components/common/RiskBadge';
+import { runSimulation } from '../services/api';
 
 interface RippleSimulatorViewProps {
-  nodes?: GraphNode[];
-  selectedNode?: GraphNode | null;
+  nodes: GraphNode[];
+  links: GraphLink[];
+  analysisId?: string;
+  selectedNode: GraphNode | null;
   onSelectNode: (node: GraphNode) => void;
   onNavigateToMitigation: () => void;
 }
 
+type Scenario = SimulationResult['scenario'];
+
+const simulateLocally = (
+  nodes: GraphNode[],
+  links: GraphLink[],
+  targetNodeId: string,
+  scenario: Scenario,
+): SimulationResult => {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const target = byId.get(targetNodeId);
+  if (!target) throw new Error('Select a component in the current graph.');
+  const outgoing = new Map<string, string[]>();
+  for (const link of links) {
+    const adjacent = outgoing.get(link.source) || [];
+    adjacent.push(link.target);
+    outgoing.set(link.source, adjacent);
+  }
+  const paths = new Map<string, string[]>();
+  const queue = scenario === 'compromised' ? [target.id] : [];
+  if (scenario === 'compromised') paths.set(target.id, [target.id]);
+  for (let cursor = 0; cursor < queue.length; cursor += 1) {
+    const current = queue[cursor];
+    for (const next of (outgoing.get(current) || []).sort()) {
+      if (paths.has(next)) continue;
+      paths.set(next, [...(paths.get(current) || []), next]);
+      queue.push(next);
+    }
+  }
+  const impactedNodes = [...paths.keys()]
+    .filter((id) => id !== target.id)
+    .map((id) => byId.get(id))
+    .filter((node): node is GraphNode => Boolean(node))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const affectedApplications = impactedNodes.filter((node) => node.type === 'application');
+  const resultPaths = affectedApplications.map((application) => ({
+    target: application,
+    nodes: (paths.get(application.id) || [])
+      .map((id) => byId.get(id))
+      .filter((node): node is GraphNode => Boolean(node)),
+  }));
+  const assessedRisk = nodes.filter((node) => node.riskAssessmentStatus !== 'unavailable');
+  const baselineRiskScore = assessedRisk.reduce((max, node) => Math.max(max, node.rippleRisk), 0);
+  const scenarioRiskScore = scenario === 'patched'
+    ? assessedRisk
+        .filter((node) => node.id !== target.id)
+        .reduce((max, node) => Math.max(max, node.rippleRisk), 0)
+    : [target, ...impactedNodes]
+        .filter((node) => node.riskAssessmentStatus !== 'unavailable')
+        .reduce((max, node) => Math.max(max, node.rippleRisk), 0);
+  return {
+    scenario,
+    target,
+    impactedNodes,
+    affectedApplications,
+    paths: resultPaths,
+    maximumDepth: Math.max(0, ...resultPaths.map((path) => path.nodes.length - 1)),
+    baselineRiskScore,
+    scenarioRiskScore,
+    riskReductionPercentage:
+      scenario === 'patched' && baselineRiskScore > 0
+        ? Math.round(((baselineRiskScore - scenarioRiskScore) / baselineRiskScore) * 100)
+        : null,
+    explanation: scenario === 'patched'
+      ? 'Hypothetical scenario that excludes this component from the current risk ranking. It does not modify the SBOM or verify that a fix exists.'
+      : 'Hypothetical compromise scenario based solely on the displayed dependency graph; it is not evidence of an incident.',
+  };
+};
+
 export const RippleSimulatorView: React.FC<RippleSimulatorViewProps> = ({
-  nodes = MOCK_NODES,
+  nodes,
+  links,
+  analysisId,
   selectedNode,
   onSelectNode,
   onNavigateToMitigation,
 }) => {
-  const [selectedPackageId, setSelectedPackageId] = useState<string>(
-    selectedNode?.id || 'dep-follow-redirects'
+  const firstDependency = nodes.find(
+    (node) => node.type === 'direct_dep' || node.type === 'transitive_dep',
   );
-  const [isSimulating, setIsSimulating] = useState<boolean>(false);
-  const [simulationStep, setSimulationStep] = useState<number>(0);
-  const [simulationCompleted, setSimulationCompleted] = useState<boolean>(false);
+  const [selectedPackageId, setSelectedPackageId] = useState(
+    selectedNode?.id || firstDependency?.id || nodes[0]?.id || '',
+  );
+  const [scenario, setScenario] = useState<Scenario>('compromised');
+  const [result, setResult] = useState<SimulationResult | null>(null);
+  const [isRunning, setIsRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  // Counterfactual comparison state (Section 9)
-  const [counterfactualMode, setCounterfactualMode] = useState<'current' | 'what_if'>('current');
-  const [whatIfAssumption, setWhatIfAssumption] = useState<'patched' | 'compromised'>('patched');
+  useEffect(() => {
+    if (selectedNode && selectedNode.id !== selectedPackageId) {
+      setSelectedPackageId(selectedNode.id);
+      setResult(null);
+    }
+  }, [selectedNode, selectedPackageId]);
 
-  // Selected propagation path for inspection
-  const [activePathId, setActivePathId] = useState<string | null>('path-checkout');
-
-  // Simulation step timer
-  const startSimulation = () => {
-    setIsSimulating(true);
-    setSimulationStep(1);
-    setSimulationCompleted(false);
-
-    const stepInterval = setInterval(() => {
-      setSimulationStep((prev) => {
-        if (prev >= 5) {
-          clearInterval(stepInterval);
-          setIsSimulating(false);
-          setSimulationCompleted(true);
-          return 5;
-        }
-        return prev + 1;
-      });
-    }, 600);
+  const reset = () => {
+    setResult(null);
+    setError(null);
+    setScenario('compromised');
   };
 
-  const resetSimulation = () => {
-    setIsSimulating(false);
-    setSimulationStep(0);
-    setSimulationCompleted(false);
+  const startSimulation = async () => {
+    if (!selectedPackageId) {
+      setError('This SBOM does not contain a component to simulate.');
+      return;
+    }
+    setIsRunning(true);
+    setError(null);
+    try {
+      const simulation = analysisId
+        ? await runSimulation(analysisId, selectedPackageId, scenario)
+        : simulateLocally(nodes, links, selectedPackageId, scenario);
+      setResult(simulation);
+    } catch (simulationError) {
+      setError(simulationError instanceof Error ? simulationError.message : 'Simulation could not be completed.');
+    } finally {
+      setIsRunning(false);
+    }
   };
 
-  // Static impact paths for follow-redirects
-  const IMPACT_PATHS_FOLLOW_REDIRECTS = [
-    {
-      id: 'path-checkout',
-      title: 'Critical Path 1: Core Checkout Revenue Service',
-      severity: 'CRITICAL',
-      targetAsset: 'Checkout Service (Application Tier)',
-      steps: [
-        { name: 'follow-redirects v1.15.9', type: 'Layer 4 Root Dependency', detail: 'CVE-2024-28849 unauthorized sensitive headers leakage' },
-        { name: 'axios v1.6.8', type: 'Layer 2 Direct Dependency', detail: 'Exposes HTTP request abstraction with default followRedirects true' },
-        { name: 'Payment Gateway API', type: 'Layer 1 Microservice', detail: 'Handles automated card authorization and external webhooks' },
-        { name: 'Checkout Service', type: 'Layer 0 Critical Application', detail: 'Processes customer orders; direct access to session tokens' },
-      ],
-    },
-    {
-      id: 'path-auth',
-      title: 'Critical Path 2: User Authentication & JWT Broker',
-      severity: 'CRITICAL',
-      targetAsset: 'Authentication Service',
-      steps: [
-        { name: 'follow-redirects v1.15.9', type: 'Layer 4 Root Dependency', detail: 'Header confidentiality compromise vector' },
-        { name: 'express v4.19.2', type: 'Layer 2 Direct Dependency', detail: 'Middleware routing pipeline invokes affected proxy handler' },
-        { name: 'Authentication Service', type: 'Layer 0 Critical Application', detail: 'Single sign-on broker and OAuth2 session tokens' },
-      ],
-    },
-    {
-      id: 'path-portal',
-      title: 'High Severity Path 3: Customer Facing Web Portal',
-      severity: 'HIGH',
-      targetAsset: 'Customer Web Portal',
-      steps: [
-        { name: 'follow-redirects v1.15.9', type: 'Layer 4 Root Dependency', detail: 'Downstream SSR fetch request chain' },
-        { name: 'Notification Service', type: 'Layer 1 Microservice', detail: 'Sends transactional confirmation emails with order links' },
-        { name: 'Customer Web Portal', type: 'Layer 0 End-User Application', detail: 'Frontline customer interface and account settings' },
-      ],
-    },
-  ];
-
-  const stepLabels: Record<number, string> = {
-    1: 'Compromising Layer 4 Root Dependency (follow-redirects)...',
-    2: 'Cascading through Layer 3 Intermediary Packages (uuid, body-parser)...',
-    3: 'Infecting Layer 2 Direct Dependencies (axios, express)...',
-    4: 'Breaching Layer 1 Infrastructure Microservices (Payment Gateway API)...',
-    5: 'Blast Radius Complete: 3 Critical Applications Impacted!',
-  };
+  const riskAssessed = result?.target.riskAssessmentStatus !== 'unavailable';
+  const highlightedIds = result
+    ? new Set([result.target.id, ...result.impactedNodes.map((node) => node.id)])
+    : new Set<string>();
 
   return (
     <div className="space-y-4 sm:space-y-6 pb-10">
-      {/* Simulator Header & Context */}
-      <div className="p-3.5 sm:p-4 rounded-lg bg-[#111925] border border-[#263244] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4">
+      <div className="p-4 rounded-lg bg-[#111925] border border-[#263244] flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-xs sm:text-sm font-semibold uppercase tracking-wider text-slate-100 font-display flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" />
-              RIPPLE EFFECT PROPAGATION SIMULATOR
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-100 font-display">
+              RIPPLE IMPACT SIMULATOR
             </h2>
-            <span className="px-2 py-0.5 rounded bg-red-950/60 border border-red-500/40 text-[9px] sm:text-[10px] font-mono text-red-300 font-bold">
-              Dynamic Blast Radius Engine
+            <span className="px-2 py-0.5 rounded bg-blue-950/60 border border-blue-500/40 text-[10px] font-mono text-cyan-300 font-bold">
+              Graph-derived
             </span>
           </div>
-          <p className="text-[11px] sm:text-xs text-slate-300 mt-1">
-            Predict how an upstream zero-day or dependency compromise cascades across downstream application tiers and critical services.
+          <p className="text-xs text-slate-300 mt-1">
+            Model propagation using only the dependency links in the current SBOM.
           </p>
         </div>
-
-        {/* Counterfactual State Toggle */}
-        <div className="w-full sm:w-auto flex items-center justify-start sm:justify-end gap-1.5 sm:gap-2 bg-[#0B111A] border border-[#263244] p-1 rounded-lg">
+        {result && (
           <button
-            onClick={() => setCounterfactualMode('current')}
-            className={`flex-1 sm:flex-initial text-center text-xs font-mono px-3 py-1.5 rounded transition-all ${counterfactualMode === 'current'
-                ? 'bg-[#192333] text-slate-100 font-semibold border border-[#263244] shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
-              }`}
+            type="button"
+            onClick={reset}
+            className="px-3 py-2 rounded text-xs font-mono text-slate-300 border border-[#263244] flex items-center gap-1.5"
           >
-            Current State
+            <RotateCcw className="w-3.5 h-3.5" /> Reset scenario
           </button>
-          <button
-            onClick={() => {
-              setCounterfactualMode('what_if');
-              setWhatIfAssumption('patched');
-            }}
-            className={`flex-1 sm:flex-initial text-center text-xs font-mono px-2.5 sm:px-3 py-1.5 rounded transition-all flex items-center justify-center gap-1 sm:gap-1.5 ${counterfactualMode === 'what_if'
-                ? 'bg-blue-600/30 text-cyan-300 font-semibold border border-cyan-500/50 shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
-              }`}
-          >
-            <Sparkles className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-            <span>What-If</span>
-          </button>
-        </div>
+        )}
       </div>
 
-      {/* Control Bar: Select Dependency & Simulate Button */}
-      <div className="p-3.5 sm:p-4 rounded-lg bg-[#111925] border border-[#263244] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-4">
-        {/* Left: Package Selector */}
+      <div className="p-4 rounded-lg bg-[#111925] border border-[#263244] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
-          <label className="text-[11px] sm:text-xs font-mono uppercase tracking-wider text-slate-400 font-semibold">
-            Select Root Dependency:
+          <label htmlFor="simulation-target" className="text-xs font-mono uppercase tracking-wider text-slate-400 font-semibold">
+            Target component
           </label>
           <select
+            id="simulation-target"
             value={selectedPackageId}
-            onChange={(e) => {
-              setSelectedPackageId(e.target.value);
-              resetSimulation();
+            onChange={(event) => {
+              setSelectedPackageId(event.target.value);
+              setResult(null);
+              setError(null);
             }}
-            disabled={isSimulating}
-            className="w-full sm:w-auto bg-[#0B111A] border border-[#263244] text-xs font-mono text-cyan-300 font-semibold rounded px-3 py-2 focus:outline-none focus:border-blue-500 disabled:opacity-50"
+            disabled={isRunning}
+            className="bg-[#0B111A] border border-[#263244] text-xs font-mono text-cyan-300 rounded px-3 py-2"
           >
-            <option value="dep-follow-redirects">follow-redirects v1.15.9 (CRITICAL - 92)</option>
-            <option value="dep-axios">axios v1.6.8 (HIGH - 86)</option>
-            <option value="dep-jsonwebtoken">jsonwebtoken v8.5.1 (CRITICAL - 88)</option>
-            <option value="dep-minimist">minimist v1.2.5 (HIGH - 76)</option>
-            <option value="dep-qs">qs v6.11.0 (HIGH - 74)</option>
-            <option value="dep-protobufjs">protobufjs v4.1.0 (MEDIUM - 38)</option>
+            {nodes.map((node) => (
+              <option key={node.id} value={node.id}>
+                {node.name} {node.version !== 'UNKNOWN' ? `v${node.version}` : ''}
+              </option>
+            ))}
           </select>
         </div>
 
-        {/* Right: Simulation Action Buttons */}
-        <div className="flex items-center gap-2 sm:gap-3">
-          {simulationStep > 0 && (
-            <button
-              onClick={resetSimulation}
-              disabled={isSimulating}
-              className="px-3 py-2 rounded text-xs font-mono text-slate-300 hover:text-slate-100 hover:bg-[#192333] border border-[#263244] transition-colors flex items-center gap-1.5 disabled:opacity-50"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset</span>
-            </button>
-          )}
-
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={startSimulation}
-            disabled={isSimulating}
-            className={`flex-1 sm:flex-initial justify-center px-4 sm:px-5 py-2 rounded text-xs font-mono font-bold tracking-wide text-white transition-all flex items-center gap-2 shadow-lg ${isSimulating
-                ? 'bg-blue-600/50 cursor-not-allowed'
-                : 'bg-red-600 hover:bg-red-500 shadow-red-600/25 animate-pulse'
-              }`}
+            type="button"
+            onClick={() => setScenario('compromised')}
+            className={`px-3 py-2 rounded text-xs font-mono border ${
+              scenario === 'compromised'
+                ? 'bg-red-950/60 border-red-500/50 text-red-200'
+                : 'bg-[#0B111A] border-[#263244] text-slate-400'
+            }`}
           >
-            <Play className={`w-3.5 h-3.5 fill-current ${isSimulating ? 'animate-spin' : ''}`} />
-            <span>{isSimulating ? 'PROPAGATING...' : 'SIMULATE COMPROMISE'}</span>
+            Assume compromised
+          </button>
+          <button
+            type="button"
+            onClick={() => setScenario('patched')}
+            className={`px-3 py-2 rounded text-xs font-mono border ${
+              scenario === 'patched'
+                ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-200'
+                : 'bg-[#0B111A] border-[#263244] text-slate-400'
+            }`}
+          >
+            What if excluded?
+          </button>
+          <button
+            type="button"
+            onClick={startSimulation}
+            disabled={isRunning || nodes.length === 0}
+            className="px-4 py-2 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-mono font-bold flex items-center gap-2"
+          >
+            {isRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+            Run simulation
           </button>
         </div>
       </div>
 
-      {/* Progress sequence ticker */}
-      {simulationStep > 0 && (
-        <div className="p-3 rounded-lg bg-[#0B111A] border border-[#263244] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 font-mono text-xs">
-          <div className="flex items-center gap-2">
-            <span className={`w-2 h-2 rounded-full shrink-0 ${simulationCompleted ? 'bg-emerald-400' : 'bg-red-500 animate-ping'}`} />
-            <span className="text-slate-300">
-              {stepLabels[simulationStep]}
-            </span>
-          </div>
-          <div className="flex items-center gap-1 text-[10px] text-slate-400 self-end sm:self-auto">
-            {[1, 2, 3, 4, 5].map((stepNum) => (
-              <span
-                key={stepNum}
-                className={`w-5 h-5 rounded-full flex items-center justify-center font-bold ${simulationStep >= stepNum
-                    ? 'bg-red-500/20 text-red-400 border border-red-500/50'
-                    : 'bg-[#151E2B] text-slate-600'
-                  }`}
-              >
-                {stepNum}
-              </span>
-            ))}
-          </div>
+      {error && (
+        <div role="alert" className="p-3 rounded bg-red-950/30 border border-red-500/30 text-xs text-red-200 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" /> {error}
         </div>
       )}
 
-      {/* Counterfactual Compare Panel (What-If State) */}
-      {counterfactualMode === 'what_if' && (
-        <div className="p-3.5 sm:p-4 rounded-lg bg-[#0B111A] border border-cyan-500/40 space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <span className="text-xs font-mono font-bold text-cyan-400 uppercase tracking-wider flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
-              Counterfactual Risk Reduction Analysis
-            </span>
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-slate-400 font-mono">Simulate assumption:</span>
-              <button
-                onClick={() => setWhatIfAssumption('patched')}
-                className={`text-[10px] font-mono px-2.5 py-1 rounded transition-colors ${whatIfAssumption === 'patched'
-                    ? 'bg-emerald-600 text-white font-semibold'
-                    : 'bg-[#151E2B] text-slate-400 hover:text-slate-200'
-                  }`}
-              >
-                Assume Patched
-              </button>
-              <button
-                onClick={() => setWhatIfAssumption('compromised')}
-                className={`text-[10px] font-mono px-2.5 py-1 rounded transition-colors ${whatIfAssumption === 'compromised'
-                    ? 'bg-red-600 text-white font-semibold'
-                    : 'bg-[#151E2B] text-slate-400 hover:text-slate-200'
-                  }`}
-              >
-                Assume Compromised
-              </button>
+      <DependencyGraph
+        nodes={nodes}
+        links={links}
+        selectedNodeId={selectedPackageId}
+        onSelectNode={onSelectNode}
+        simulatingNodeId={scenario === 'compromised' && result ? result.target.id : null}
+        simulationStep={result ? 5 : 0}
+        height={typeof window !== 'undefined' && window.innerWidth < 640 ? 400 : 560}
+        showControls
+      />
+
+      {result && (
+        <div className="space-y-4">
+          <div className="p-4 rounded-lg bg-[#111925] border border-[#263244]">
+            <div className="flex items-center gap-2 mb-3">
+              {scenario === 'compromised'
+                ? <ShieldAlert className="w-4 h-4 text-red-400" />
+                : <Sparkles className="w-4 h-4 text-emerald-400" />}
+              <h3 className="text-xs font-mono uppercase tracking-wider text-slate-200 font-semibold">
+                {scenario === 'compromised' ? 'Hypothetical blast-radius results' : 'Hypothetical exclusion comparison'}
+              </h3>
+              <RiskBadge level={result.target.risk} size="sm" />
             </div>
+            <p className="text-xs text-slate-400 mb-4">{result.explanation}</p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <Metric label="Components reached" value={scenario === 'compromised' ? result.impactedNodes.length : 0} />
+              <Metric label="Applications reached" value={scenario === 'compromised' ? result.affectedApplications.length : 0} />
+              <Metric label="Maximum path depth" value={scenario === 'compromised' ? result.maximumDepth : 0} />
+              <Metric
+                label="Modeled risk"
+                value={!riskAssessed ? 'N/A' : `${result.scenarioRiskScore}/100`}
+              />
+            </div>
+            {scenario === 'patched' && (
+              <div className="mt-4 p-3 rounded bg-amber-950/20 border border-amber-500/30 text-xs text-amber-200">
+                This what-if excludes the selected component from the risk ranking. It does not change the SBOM or confirm that a fixed version exists.
+              </div>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-4 pt-2">
-            <div className="p-3 rounded bg-[#111925] border border-[#263244] font-mono">
-              <span className="text-[10px] text-slate-500 uppercase tracking-wider block">CURRENT RISK</span>
-              <span className="text-2xl font-bold text-red-400">92</span>
-              <span className="text-[10px] text-slate-400 block mt-0.5">High ecosystem exposure</span>
-            </div>
-            <div className="p-3 rounded bg-[#111925] border border-emerald-500/30 font-mono">
-              <span className="text-[10px] text-emerald-400 uppercase tracking-wider block">SIMULATED RISK</span>
-              <span className="text-2xl font-bold text-emerald-400">31</span>
-              <span className="text-[10px] text-slate-400 block mt-0.5">After follow-redirects patch</span>
-            </div>
-            <div className="p-3 rounded bg-emerald-950/30 border border-emerald-500/40 font-mono">
-              <span className="text-[10px] text-emerald-300 uppercase tracking-wider block">RISK REDUCTION</span>
-              <span className="text-2xl font-bold text-emerald-300">66%</span>
-              <span className="text-[10px] text-emerald-400 block mt-0.5">Smallest intervention: 1 pkg upgrade</span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Main Interactive Graph during simulation */}
-      <div className="space-y-2">
-        <DependencyGraph
-          nodes={nodes}
-          links={MOCK_LINKS}
-          selectedNodeId={selectedPackageId}
-          onSelectNode={onSelectNode}
-          simulatingNodeId={simulationStep > 0 ? selectedPackageId : null}
-          simulationStep={simulationStep}
-          height={typeof window !== 'undefined' && window.innerWidth < 640 ? 400 : 560}
-          showControls={true}
-        />
-      </div>
-
-      {/* Post-Simulation Blast Radius Metrics */}
-      {(simulationCompleted || simulationStep >= 4) && (
-        <div className="space-y-4 sm:space-y-5 animate-in fade-in duration-300">
-          {/* Blast Radius KPI Cards */}
-          <div>
-            <h3 className="text-xs font-mono uppercase tracking-wider text-slate-400 font-semibold mb-2.5 flex items-center gap-1.5">
-              <ShieldAlert className="w-4 h-4 text-red-400" />
-              BLAST RADIUS RESULTS
-            </h3>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
-              <div className="p-3 sm:p-4 rounded-lg bg-[#111925] border border-red-500/40 font-mono">
-                <span className="text-xl sm:text-2xl font-bold text-red-400 block">17</span>
-                <span className="text-xs text-slate-300 font-medium">Packages affected</span>
-                <span className="text-[9px] sm:text-[10px] text-slate-500 block mt-0.5">Transitive sub-tree</span>
+          {scenario === 'compromised' && (
+            <div className="p-4 rounded-lg bg-[#111925] border border-[#263244]">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <div>
+                  <h3 className="text-xs font-mono uppercase tracking-wider text-slate-200 font-semibold">
+                    Dependency paths to applications
+                  </h3>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Paths follow recorded dependency edges from {result.target.name}.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onNavigateToMitigation}
+                  className="px-3 py-2 rounded bg-cyan-950/50 border border-cyan-500/30 text-xs text-cyan-200 flex items-center gap-1.5"
+                >
+                  Review recommendations <Wrench className="w-3.5 h-3.5" />
+                </button>
               </div>
-              <div className="p-3 sm:p-4 rounded-lg bg-[#111925] border border-orange-500/40 font-mono">
-                <span className="text-xl sm:text-2xl font-bold text-orange-400 block">6</span>
-                <span className="text-xs text-slate-300 font-medium">Applications affected</span>
-                <span className="text-[9px] sm:text-[10px] text-slate-500 block mt-0.5">Microservice runtimes</span>
-              </div>
-              <div className="p-3 sm:p-4 rounded-lg bg-[#111925] border border-red-500/40 font-mono">
-                <span className="text-xl sm:text-2xl font-bold text-red-400 block">3</span>
-                <span className="text-xs text-slate-300 font-medium">Critical services</span>
-                <span className="text-[9px] sm:text-[10px] text-slate-500 block mt-0.5">Tier-1 Payment & Auth</span>
-              </div>
-              <div className="p-3 sm:p-4 rounded-lg bg-[#111925] border border-[#263244] font-mono">
-                <span className="text-xl sm:text-2xl font-bold text-cyan-400 block">4</span>
-                <span className="text-xs text-slate-300 font-medium">Propagation depth</span>
-                <span className="text-[9px] sm:text-[10px] text-slate-500 block mt-0.5">Layers deep in stack</span>
-              </div>
-              <div className="col-span-2 sm:col-span-1 p-3 sm:p-4 rounded-lg bg-[#111925] border border-red-500/40 font-mono">
-                <span className="text-xl sm:text-2xl font-bold text-red-400 block">2</span>
-                <span className="text-xs text-slate-300 font-medium">Critical paths exposed</span>
-                <span className="text-[9px] sm:text-[10px] text-slate-500 block mt-0.5">Direct data compromise</span>
-              </div>
-            </div>
-          </div>
-
-          {/* IMPACT PATHS */}
-          <div className="space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div>
-                <h3 className="text-xs font-mono uppercase tracking-wider text-slate-400 font-semibold flex items-center gap-1.5">
-                  <Activity className="w-4 h-4 text-cyan-400" />
-                  IMPACT PATHS (CLICKABLE CASCADE VECTORS)
-                </h3>
-                <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5">
-                  Click any propagation path below to inspect step-by-step structural vulnerabilities and asset exposure.
-                </p>
-              </div>
-
-              <button
-                onClick={onNavigateToMitigation}
-                className="w-full sm:w-auto justify-center px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-mono font-bold transition-all flex items-center gap-1.5 shadow-lg shadow-cyan-600/20"
-              >
-                <Wrench className="w-3.5 h-3.5" />
-                FIND MITIGATION FOR THIS CASCADE
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 sm:gap-4">
-              {IMPACT_PATHS_FOLLOW_REDIRECTS.map((path) => {
-                const isActive = activePathId === path.id;
-
-                return (
-                  <div
-                    key={path.id}
-                    onClick={() => setActivePathId(isActive ? null : path.id)}
-                    className={`p-3.5 sm:p-4 rounded-lg border transition-all cursor-pointer ${isActive
-                        ? 'bg-[#151E2B] border-cyan-400 shadow-xl shadow-cyan-500/10'
-                        : 'bg-[#111925] border-[#263244] hover:border-slate-500'
-                      }`}
-                  >
-                    <div className="flex items-center justify-between mb-2">
-                      <RiskBadge level={path.severity} size="sm" />
-                      <span className="text-[10px] font-mono text-slate-400">
-                        {path.steps.length} Hop Cascade
-                      </span>
+              {result.paths.length > 0 ? (
+                <div className="space-y-2">
+                  {result.paths.map((path) => (
+                    <div key={path.target.id} className="p-3 rounded bg-[#0B111A] border border-[#263244]">
+                      <p className="text-xs font-semibold text-slate-100">{path.target.name}</p>
+                      <p className="text-[11px] text-cyan-200 mt-1 flex flex-wrap items-center gap-1">
+                        {path.nodes.map((node, index) => (
+                          <React.Fragment key={node.id}>
+                            {index > 0 && <ArrowRight className="w-3 h-3" />}
+                            <span>{node.name}</span>
+                          </React.Fragment>
+                        ))}
+                      </p>
                     </div>
-
-                    <h4 className="text-xs font-bold text-slate-100 font-display">
-                      {path.title}
-                    </h4>
-                    <p className="text-[11px] text-red-400 font-mono mt-1">
-                      Target: {path.targetAsset}
-                    </p>
-
-                    {/* Step by step flow */}
-                    <div className="mt-3 sm:mt-4 space-y-2 font-mono text-xs">
-                      {path.steps.map((step, idx) => (
-                        <div key={step.name} className="flex items-start gap-2">
-                          <span className="text-[10px] text-slate-500 mt-0.5">{idx + 1}.</span>
-                          <div className="flex-1">
-                            <span className="text-slate-200 font-medium">{step.name}</span>
-                            <span className="text-[10px] text-slate-400 block">{step.type}</span>
-                            {isActive && (
-                              <p className="text-[10px] text-slate-400 font-sans mt-1 p-2 rounded bg-[#0B111A] border border-[#263244]">
-                                {step.detail}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-400">No downstream application path was found in the SBOM graph.</p>
+              )}
             </div>
-          </div>
+          )}
+          {highlightedIds.size > 0 && (
+            <p className="text-[11px] text-slate-500 flex items-center gap-1">
+              <Activity className="w-3 h-3" />
+              Simulation result includes {highlightedIds.size} graph nodes, including the selected target.
+            </p>
+          )}
         </div>
       )}
     </div>
   );
 };
+
+const Metric: React.FC<{ label: string; value: React.ReactNode }> = ({ label, value }) => (
+  <div className="p-3 rounded bg-[#0B111A] border border-[#263244]">
+    <span className="text-xl font-mono font-bold text-cyan-300 block">{value}</span>
+    <span className="text-[11px] text-slate-400">{label}</span>
+  </div>
+);

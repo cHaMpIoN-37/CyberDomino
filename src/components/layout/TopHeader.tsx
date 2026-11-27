@@ -6,9 +6,10 @@ import {
   UploadCloud,
   Clock,
   AlertTriangle,
-  Menu
+  Menu,
+  LogOut,
 } from 'lucide-react';
-import { GraphNode } from '../../types';
+import { GraphNode, VulnerabilityFinding } from '../../types';
 
 interface TopHeaderProps {
   title: string;
@@ -16,7 +17,11 @@ interface TopHeaderProps {
   onOpenUploadSBOM: () => void;
   onSelectNodeByName?: (name: string) => void;
   availableNodes?: GraphNode[];
+  findings?: VulnerabilityFinding[];
+  analyzedAt?: string;
   onToggleMobileMenu?: () => void;
+  userEmail: string;
+  onLogout: () => void;
 }
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
@@ -25,22 +30,15 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onOpenUploadSBOM,
   onSelectNodeByName,
   availableNodes = [],
+  findings = [],
+  analyzedAt,
   onToggleMobileMenu,
+  userEmail,
+  onLogout,
 }) => {
-  const [isScanning, setIsScanning] = useState(false);
-  const [scanMessage, setScanMessage] = useState('Last scan: 2 min ago');
   const [showNotifications, setShowNotifications] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showSearchResults, setShowSearchResults] = useState(false);
-
-  const handleRunScan = () => {
-    setIsScanning(true);
-    setScanMessage('Scanning dependencies & KEV...');
-    setTimeout(() => {
-      setIsScanning(false);
-      setScanMessage('Last scan: just now');
-    }, 1200);
-  };
 
   const filteredSearchNodes = availableNodes.filter((n) =>
     n.name.toLowerCase().includes(searchQuery.toLowerCase())
@@ -104,7 +102,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                     className="w-full px-3 py-2 text-left hover:bg-[#192333] flex items-center justify-between border-b border-[#263244]/50 last:border-0 text-slate-200"
                   >
                     <span>{n.name} <span className="text-[10px] text-slate-400">v{n.version}</span></span>
-                    <span className="text-[10px] text-red-400 font-bold">{n.rippleRisk}/100</span>
+                    <span className="text-[10px] text-red-400 font-bold">
+                      {n.riskAssessmentStatus === 'unavailable' ? 'Not assessed' : `${n.rippleRisk}/100`}
+                    </span>
                   </button>
                 ))
               ) : (
@@ -124,22 +124,24 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           <span className="hidden sm:inline">Upload SBOM</span>
         </button>
 
-        {/* Scan Status & Refresh button */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          <div className="hidden md:flex items-center gap-1.5 text-slate-400 text-xs font-mono bg-[#111925] border border-[#263244] px-2.5 py-1.5 rounded">
-            <Clock className="w-3 h-3 text-slate-500" />
-            <span className="text-[11px]">{scanMessage}</span>
-          </div>
+        <div className="hidden xl:block max-w-40 truncate text-[11px] text-slate-400" title={userEmail}>
+          {userEmail}
+        </div>
+        <button
+          onClick={onLogout}
+          className="flex items-center gap-1.5 rounded border border-[#263244] bg-[#111925] px-2.5 py-1.5 text-xs text-slate-300 transition-colors hover:border-red-500/40 hover:text-red-200"
+          aria-label="Sign out"
+          title="Sign out"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Sign out</span>
+        </button>
 
-          <button
-            onClick={handleRunScan}
-            disabled={isScanning}
-            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-semibold font-mono shadow-sm transition-all"
-            title="Execute on-demand dependency supply chain assessment"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isScanning ? 'animate-spin' : ''}`} />
-            <span className="hidden sm:inline">{isScanning ? 'Scanning...' : 'Run Scan'}</span>
-          </button>
+        <div className="hidden md:flex items-center gap-1.5 text-slate-400 text-xs font-mono bg-[#111925] border border-[#263244] px-2.5 py-1.5 rounded">
+            <Clock className="w-3 h-3 text-slate-500" />
+            <span className="text-[11px]">
+              {analyzedAt ? `Analyzed ${new Date(analyzedAt).toLocaleString()}` : 'Demo data'}
+            </span>
         </div>
 
         {/* Notifications Icon with popover */}
@@ -150,33 +152,35 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             aria-label="Security alerts"
           >
             <Bell className="w-4 h-4" />
-            <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500 ring-2 ring-[#0B111A]" />
+            {findings.length > 0 && (
+              <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500 ring-2 ring-[#0B111A]" />
+            )}
           </button>
 
           {showNotifications && (
             <div className="absolute right-0 mt-2 w-72 sm:w-80 bg-[#111925] border border-[#263244] rounded-lg shadow-2xl p-3 z-50 text-xs">
               <div className="flex items-center justify-between pb-2 border-b border-[#263244]">
-                <span className="font-semibold text-slate-200 font-display">Security Alerts (3)</span>
-                <span className="text-[10px] font-mono text-cyan-400 cursor-pointer">Mark read</span>
+                <span className="font-semibold text-slate-200 font-display">
+                  Recorded Findings ({findings.length})
+                </span>
+                <span className="text-[10px] font-mono text-slate-500">SBOM / OSV</span>
               </div>
               <div className="space-y-2.5 py-2">
-                <div className="p-2 rounded bg-red-950/30 border border-red-500/30 text-slate-200">
-                  <div className="flex items-center gap-1 text-red-400 font-bold font-mono text-[11px]">
-                    <AlertTriangle className="w-3.5 h-3.5" />
-                    CISA KEV Alert: follow-redirects
+                {findings.length > 0 ? findings.slice(0, 5).map((finding) => (
+                  <div key={`${finding.packageId}:${finding.id}`} className="p-2 rounded bg-[#151E2B] border border-[#263244] text-slate-300">
+                    <div className="flex items-center gap-1 text-amber-300 font-bold font-mono text-[11px]">
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      {finding.id} · {finding.packageName}
+                    </div>
+                    <p className="text-[10px] text-slate-400 mt-0.5">
+                      {finding.severity || 'Severity not provided'} · Source: {finding.source}
+                    </p>
                   </div>
-                  <p className="text-[11px] text-slate-300 mt-0.5">
-                    Active in-the-wild exploitation. 6 internal applications exposed.
+                )) : (
+                  <p className="p-2 text-[11px] text-slate-400">
+                    {analyzedAt ? 'No findings were returned for this analysis.' : 'Upload an SBOM to see recorded findings.'}
                   </p>
-                </div>
-                <div className="p-2 rounded bg-[#151E2B] border border-[#263244] text-slate-300">
-                  <span className="font-mono text-amber-400 font-semibold block text-[11px]">
-                    Deep Transitive Vector: minimist v1.2.5
-                  </span>
-                  <p className="text-[10px] text-slate-400 mt-0.5">
-                    Layer 4 prototype pollution affects Checkout & Analytics workers.
-                  </p>
-                </div>
+                )}
               </div>
             </div>
           )}

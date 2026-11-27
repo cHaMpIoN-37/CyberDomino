@@ -1,5 +1,4 @@
 import React, { useState, useMemo } from 'react';
-import { RISK_TABLE_DATA } from '../data/mockDataset';
 import { GraphNode } from '../types';
 import { RiskBadge } from '../components/common/RiskBadge';
 import { 
@@ -51,23 +50,24 @@ export const RiskIntelligenceView: React.FC<RiskIntelligenceViewProps> = ({
   };
 
   const sortedData = useMemo(() => {
-    return [...RISK_TABLE_DATA]
+    return nodes
+      .filter((node) => node.type === 'direct_dep' || node.type === 'transitive_dep')
       .filter((item) => {
         if (searchQuery.trim()) {
           const q = searchQuery.toLowerCase();
           if (!item.name.toLowerCase().includes(q) && !item.version.includes(q)) return false;
         }
-        if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
+        if (statusFilter !== 'ALL' && item.risk !== statusFilter) return false;
         return true;
       })
       .sort((a, b) => {
-        const valA = a[sortField];
-        const valB = b[sortField];
+        const valA = a[sortField] ?? -1;
+        const valB = b[sortField] ?? -1;
         if (valA < valB) return sortOrder === 'asc' ? -1 : 1;
         if (valA > valB) return sortOrder === 'asc' ? 1 : -1;
         return 0;
       });
-  }, [sortField, sortOrder, searchQuery, statusFilter]);
+  }, [nodes, sortField, sortOrder, searchQuery, statusFilter]);
 
   const renderSortIndicator = (field: SortField) => {
     if (sortField !== field) {
@@ -87,24 +87,15 @@ export const RiskIntelligenceView: React.FC<RiskIntelligenceViewProps> = ({
         <div>
           <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-100 font-display flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-            CONSEQUENCE-AWARE RISK PRIORITIZATION
+            SOURCE-ATTRIBUTED RISK PRIORITIZATION
           </h2>
           <p className="text-xs text-slate-300 mt-1">
-            Prioritize dependencies by <strong>ecosystem consequence</strong>, not severity alone. Structural cascade reach and critical service downstream connectivity elevate true operational exposure.
+            Risk combines source-provided advisory severity with dependency reach. EPSS, KEV, and critical-service data remain unknown unless supplied.
           </p>
         </div>
 
-        {/* Philosophy Comparison Box */}
-        <div className="p-2.5 rounded bg-[#0B111A] border border-[#263244] text-[11px] font-mono text-slate-400 flex items-center gap-3">
-          <div className="text-right">
-            <span className="text-slate-500 block">CVSS-Only Lens:</span>
-            <span className="text-slate-300 font-semibold">protobufjs (CVSS 9.8)</span>
-          </div>
-          <span className="text-cyan-400 font-bold text-sm">vs</span>
-          <div>
-            <span className="text-cyan-400 block font-semibold">CyberDomino Lens:</span>
-            <span className="text-red-400 font-bold">follow-redirects (Risk 92)</span>
-          </div>
+        <div className="p-2.5 rounded bg-[#0B111A] border border-[#263244] text-[11px] font-mono text-slate-400">
+          Not assessed is distinct from a low score.
         </div>
       </div>
 
@@ -140,7 +131,7 @@ export const RiskIntelligenceView: React.FC<RiskIntelligenceViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 text-xs font-mono text-slate-400">
-          <span>Displaying {sortedData.length} analyzed components</span>
+          <span>Displaying {sortedData.length} dependency components</span>
         </div>
       </div>
 
@@ -196,26 +187,19 @@ export const RiskIntelligenceView: React.FC<RiskIntelligenceViewProps> = ({
 
             <tbody className="divide-y divide-[#263244]/60">
               {sortedData.map((row) => {
-                const fullNode = nodes.find((n) => n.id === row.id) || nodes[0];
-                const isHero = row.id === 'dep-follow-redirects';
+                const fullNode = row;
+                const assessed = row.riskAssessmentStatus !== 'unavailable';
 
                 return (
                   <tr
                     key={row.id}
-                    className={`hover:bg-[#151E2B] transition-colors ${
-                      isHero ? 'bg-red-950/15 font-semibold' : ''
-                    }`}
+                    className="hover:bg-[#151E2B] transition-colors"
                   >
                     {/* Dependency */}
                     <td className="py-3 px-4 text-slate-100 font-semibold flex items-center gap-2">
                       <span className="font-mono text-cyan-300 hover:underline cursor-pointer" onClick={() => onSelectNode(fullNode)}>
                         {row.name}
                       </span>
-                      {isHero && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-red-900/60 border border-red-500/50 text-red-300 font-bold">
-                          Top Risk
-                        </span>
-                      )}
                     </td>
 
                     {/* Version */}
@@ -225,17 +209,19 @@ export const RiskIntelligenceView: React.FC<RiskIntelligenceViewProps> = ({
 
                     {/* CVSS */}
                     <td className="py-3 px-3 font-bold text-amber-400">
-                      {row.cvss > 0 ? row.cvss.toFixed(1) : '0.0'}
+                      {row.cvss !== null && row.cvss > 0 ? row.cvss.toFixed(1) : 'N/A'}
                     </td>
 
                     {/* EPSS */}
                     <td className="py-3 px-3 font-semibold text-cyan-300">
-                      {row.epss.toFixed(2)}
+                      {row.epss === null ? 'N/A' : row.epss.toFixed(2)}
                     </td>
 
                     {/* KEV */}
                     <td className="py-3 px-3">
-                      {row.inKev ? (
+                      {row.inKev === undefined ? (
+                        <span className="text-slate-500">Unknown</span>
+                      ) : row.inKev ? (
                         <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-950 border border-red-500/50 text-red-400">
                           YES
                         </span>
@@ -252,7 +238,9 @@ export const RiskIntelligenceView: React.FC<RiskIntelligenceViewProps> = ({
 
                     {/* Critical Services */}
                     <td className="py-3 px-3">
-                      {row.criticalServicesCount > 0 ? (
+                      {row.criticalityAvailable === false ? (
+                        <span className="text-slate-500">Not provided</span>
+                      ) : row.criticalServicesCount > 0 ? (
                         <span className="font-bold text-red-400">
                           {row.criticalServicesCount} tier-1
                         </span>
@@ -270,11 +258,14 @@ export const RiskIntelligenceView: React.FC<RiskIntelligenceViewProps> = ({
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-sm text-slate-100">
-                          {row.rippleRisk}
+                          {assessed ? row.rippleRisk : 'N/A'}
                         </span>
                         <div className="w-16 h-1.5 bg-[#0B111A] rounded-full overflow-hidden border border-[#263244]">
                           <div
                             className={`h-full rounded-full ${
+                              !assessed
+                                ? 'bg-slate-600'
+                                :
                               row.rippleRisk >= 85
                                 ? 'bg-red-500'
                                 : row.rippleRisk >= 70
@@ -283,7 +274,7 @@ export const RiskIntelligenceView: React.FC<RiskIntelligenceViewProps> = ({
                                 ? 'bg-amber-500'
                                 : 'bg-emerald-500'
                             }`}
-                            style={{ width: `${row.rippleRisk}%` }}
+                            style={{ width: assessed ? `${row.rippleRisk}%` : '100%' }}
                           />
                         </div>
                       </div>
@@ -291,7 +282,7 @@ export const RiskIntelligenceView: React.FC<RiskIntelligenceViewProps> = ({
 
                     {/* Status */}
                     <td className="py-3 px-3">
-                      <RiskBadge level={row.status} size="sm" />
+                      <RiskBadge level={row.risk} size="sm" />
                     </td>
 
                     {/* Actions */}

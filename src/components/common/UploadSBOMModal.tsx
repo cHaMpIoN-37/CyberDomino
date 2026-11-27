@@ -1,65 +1,86 @@
-import React, { useState } from 'react';
-import { UploadCloud, FileJson, CheckCircle2, Loader2, X, AlertCircle } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { AlertCircle, CheckCircle2, FileJson, Loader2, UploadCloud, X } from 'lucide-react';
+import type { SBOMAnalysis } from '../../types';
+import { uploadSBOM } from '../../services/api';
+
+const MAX_FILE_SIZE = 5 * 1024 * 1024;
 
 interface UploadSBOMModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onIngestSuccess: () => void;
+  onUploadComplete: (analysis: SBOMAnalysis) => void;
 }
 
 export const UploadSBOMModal: React.FC<UploadSBOMModalProps> = ({
   isOpen,
   onClose,
-  onIngestSuccess,
+  onUploadComplete,
 }) => {
+  const fileInput = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [format, setFormat] = useState<'cyclonedx' | 'spdx'>('cyclonedx');
   const [isProcessing, setIsProcessing] = useState(false);
-  const [stepIndex, setStepIndex] = useState(0);
-  const [isDone, setIsDone] = useState(false);
+  const [analysis, setAnalysis] = useState<SBOMAnalysis | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
-  const analysisSteps = [
-    { label: 'Parsing SBOM Schema & Package Manifest', progress: 25 },
-    { label: 'Building Dependency Graph & Topological Hierarchy', progress: 50 },
-    { label: 'Enriching Vulnerabilities (NVD, OSV, CISA KEV)', progress: 75 },
-    { label: 'Calculating Ripple Risk & Propagation Radius', progress: 100 },
-  ];
+  const selectFile = (selected: File | undefined) => {
+    setError(null);
+    setAnalysis(null);
+    if (!selected) return;
+    if (selected.size > MAX_FILE_SIZE) {
+      setFile(null);
+      setError('SBOM files must be 5 MB or smaller.');
+      return;
+    }
+    if (!selected.name.toLowerCase().endsWith('.json')) {
+      setFile(null);
+      setError('Select a JSON SBOM file.');
+      return;
+    }
+    setFile(selected);
+  };
 
-  const handleStartAnalysis = () => {
+  const handleStartAnalysis = async () => {
+    if (!file) {
+      setError('Choose an SBOM JSON file before starting analysis.');
+      return;
+    }
     setIsProcessing(true);
-    setStepIndex(0);
-
-    const stepInterval = setInterval(() => {
-      setStepIndex((prev) => {
-        if (prev < 3) {
-          return prev + 1;
-        } else {
-          clearInterval(stepInterval);
-          setIsProcessing(false);
-          setIsDone(true);
-          return 3;
-        }
-      });
-    }, 600);
+    setError(null);
+    try {
+      setAnalysis(await uploadSBOM(file, format));
+    } catch (uploadError) {
+      setError(uploadError instanceof Error ? uploadError.message : 'SBOM upload failed.');
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   const handleFinish = () => {
-    setIsDone(false);
-    setIsProcessing(false);
+    if (!analysis) return;
+    onUploadComplete(analysis);
     setFile(null);
-    onIngestSuccess();
+    setAnalysis(null);
+    setError(null);
+    onClose();
+  };
+
+  const handleClose = () => {
+    if (isProcessing) return;
+    setFile(null);
+    setAnalysis(null);
+    setError(null);
     onClose();
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200">
-      <div 
+      <div
         id="upload-sbom-dialog"
         className="w-full max-w-lg bg-[#111925] border border-[#263244] rounded-lg shadow-2xl overflow-hidden flex flex-col"
       >
-        {/* Header */}
         <div className="p-4 border-b border-[#263244] flex items-center justify-between bg-[#151E2B]/80">
           <div className="flex items-center gap-2.5">
             <UploadCloud className="w-5 h-5 text-cyan-400" />
@@ -68,144 +89,117 @@ export const UploadSBOMModal: React.FC<UploadSBOMModalProps> = ({
             </h3>
           </div>
           <button
-            onClick={onClose}
+            onClick={handleClose}
             disabled={isProcessing}
             className="p-1 rounded text-slate-400 hover:text-slate-200 hover:bg-[#192333] transition-colors disabled:opacity-50"
+            aria-label="Close upload dialog"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Content */}
         <div className="p-6 space-y-4">
-          {!isProcessing && !isDone ? (
+          {!analysis ? (
             <>
-              {/* Format selection */}
               <div>
                 <label className="text-xs font-mono uppercase tracking-wider text-slate-400 block mb-2">
-                  Target Specification Standard
+                  SBOM Specification
                 </label>
                 <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setFormat('cyclonedx')}
-                    className={`p-3 rounded border text-left transition-all ${
-                      format === 'cyclonedx'
-                        ? 'border-blue-500 bg-blue-500/10 text-slate-100'
-                        : 'border-[#263244] bg-[#0B111A] text-slate-400 hover:border-slate-600'
-                    }`}
-                  >
-                    <span className="font-semibold text-xs block text-cyan-400 font-mono">CycloneDX 1.5</span>
-                    <span className="text-[11px] text-slate-400">JSON Component Dependency Graph</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFormat('spdx')}
-                    className={`p-3 rounded border text-left transition-all ${
-                      format === 'spdx'
-                        ? 'border-blue-500 bg-blue-500/10 text-slate-100'
-                        : 'border-[#263244] bg-[#0B111A] text-slate-400 hover:border-slate-600'
-                    }`}
-                  >
-                    <span className="font-semibold text-xs block text-cyan-400 font-mono">SPDX 2.3</span>
-                    <span className="text-[11px] text-slate-400">ISO/IEC 5962 Standard JSON</span>
-                  </button>
+                  {(['cyclonedx', 'spdx'] as const).map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setFormat(value)}
+                      disabled={isProcessing}
+                      className={`p-3 rounded border text-left transition-all ${
+                        format === value
+                          ? 'border-blue-500 bg-blue-500/10 text-slate-100'
+                          : 'border-[#263244] bg-[#0B111A] text-slate-400 hover:border-slate-600'
+                      }`}
+                    >
+                      <span className="font-semibold text-xs block text-cyan-400 font-mono">
+                        {value === 'cyclonedx' ? 'CycloneDX JSON' : 'SPDX 2.x JSON'}
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        {value === 'cyclonedx' ? 'Component and dependency BOM' : 'Package and relationship document'}
+                      </span>
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              {/* Upload Drop Zone */}
-              <div
-                onClick={() => {
-                  // Simulate picking a sample SBOM
-                  setFile(new File(['{}'], 'enterprise-production-bom.json', { type: 'application/json' }));
+              <button
+                type="button"
+                onClick={() => fileInput.current?.click()}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  selectFile(event.dataTransfer.files[0]);
                 }}
-                className="border-2 border-dashed border-[#263244] hover:border-blue-500/60 rounded-lg p-6 flex flex-col items-center justify-center cursor-pointer bg-[#0B111A] transition-colors group"
+                disabled={isProcessing}
+                className="w-full border-2 border-dashed border-[#263244] hover:border-blue-500/60 rounded-lg p-6 flex flex-col items-center justify-center cursor-pointer bg-[#0B111A] transition-colors group disabled:opacity-60"
               >
-                <div className="p-3 rounded-full bg-[#151E2B] text-cyan-400 group-hover:scale-110 transition-transform mb-3">
+                <span className="p-3 rounded-full bg-[#151E2B] text-cyan-400 group-hover:scale-110 transition-transform mb-3">
                   <FileJson className="w-6 h-6" />
-                </div>
-                <p className="text-xs font-medium text-slate-200">
-                  {file ? file.name : 'Click to select SBOM file (.json) or drag & drop'}
-                </p>
-                <p className="text-[11px] text-slate-500 mt-1 font-mono">
-                  Accepts CycloneDX 1.4/1.5 & SPDX 2.3 JSON (Simulated fast parser)
-                </p>
-              </div>
+                </span>
+                <span className="text-xs font-medium text-slate-200">
+                  {file ? file.name : 'Choose or drop an SBOM JSON file'}
+                </span>
+                <span className="text-[11px] text-slate-500 mt-1 font-mono">
+                  Maximum file size: 5 MB
+                </span>
+              </button>
+              <input
+                ref={fileInput}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={(event) => selectFile(event.target.files?.[0])}
+              />
 
-              {/* Sample note */}
               <div className="p-3 rounded bg-blue-950/30 border border-blue-500/20 text-xs text-blue-300 flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
-                  Clicking the dropzone above will automatically load the enterprise sample manifest (<code className="font-mono text-cyan-300">production-stack-sbom.json</code>) with 184 dependencies and 23 applications.
+                  Analysis uses relationships and advisory data present in the SBOM. OSV lookup is best-effort; unavailable data is not treated as zero risk.
                 </span>
               </div>
-            </>
-          ) : isProcessing ? (
-            /* Progress State */
-            <div className="py-6 space-y-6 text-center">
-              <div className="flex flex-col items-center justify-center">
-                <Loader2 className="w-8 h-8 text-blue-400 animate-spin mb-3" />
-                <h4 className="text-sm font-semibold text-slate-100 font-display">
-                  Analyzing Dependency Ecosystem...
-                </h4>
-                <p className="text-xs text-slate-400 font-mono mt-1">
-                  Parsing topological dependencies and mapping cascade vectors
+              {isProcessing && (
+                <div className="flex items-center justify-center gap-2 py-2 text-sm text-cyan-300">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Validating SBOM and analyzing dependency impact...
+                </div>
+              )}
+              {error && (
+                <p role="alert" className="text-xs text-red-300 bg-red-950/30 border border-red-500/30 rounded p-3">
+                  {error}
                 </p>
-              </div>
-
-              <div className="space-y-3 text-left">
-                {analysisSteps.map((step, idx) => {
-                  const isCurrent = idx === stepIndex;
-                  const isFinished = idx < stepIndex;
-
-                  return (
-                    <div key={step.label} className="space-y-1">
-                      <div className="flex items-center justify-between text-xs font-mono">
-                        <span className={`${isCurrent ? 'text-cyan-400 font-semibold' : isFinished ? 'text-slate-300' : 'text-slate-600'}`}>
-                          {step.label}
-                        </span>
-                        <span className="text-slate-500">
-                          {isFinished ? '100%' : isCurrent ? `${step.progress}%` : 'Pending'}
-                        </span>
-                      </div>
-                      <div className="w-full h-1.5 bg-[#0B111A] rounded-full overflow-hidden border border-[#263244]">
-                        <div
-                          className={`h-full transition-all duration-300 ${
-                            isFinished ? 'bg-cyan-500' : isCurrent ? 'bg-blue-500 animate-pulse' : 'bg-transparent'
-                          }`}
-                          style={{ width: isFinished ? '100%' : isCurrent ? `${step.progress}%` : '0%' }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+              )}
+            </>
           ) : (
-            /* Done State */
-            <div className="py-6 text-center space-y-3">
+            <div className="py-4 text-center space-y-3">
               <div className="w-12 h-12 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center justify-center mx-auto">
                 <CheckCircle2 className="w-6 h-6" />
               </div>
-              <h4 className="text-base font-semibold text-slate-100 font-display">
-                Analysis Complete
-              </h4>
+              <h4 className="text-base font-semibold text-slate-100 font-display">SBOM Analysis Complete</h4>
               <p className="text-xs text-slate-400 max-w-sm mx-auto leading-relaxed">
-                Successfully ingested and computed consequence topology for <strong className="text-slate-200">184 packages</strong> across <strong className="text-slate-200">23 connected applications</strong>.
+                {analysis.name}: {analysis.stats.totalDependencies} packages, {analysis.links.length} dependency links, and {analysis.findings.length} recorded findings.
               </p>
               <div className="inline-block p-2.5 rounded bg-[#0B111A] border border-[#263244] text-xs font-mono text-cyan-400">
-                Identified 7 critical consequence nodes requiring attention.
+                OSV data: {analysis.enrichmentStatus} · checked {analysis.enrichment.packagesChecked}/{analysis.enrichment.packagesEligible}
               </div>
+              {analysis.warnings.length > 0 && (
+                <p className="text-xs text-amber-300">{analysis.warnings[0]}</p>
+              )}
             </div>
           )}
         </div>
 
-        {/* Footer */}
         <div className="p-4 border-t border-[#263244] bg-[#151E2B]/80 flex items-center justify-end gap-3">
-          {!isDone ? (
+          {!analysis ? (
             <>
               <button
-                onClick={onClose}
+                onClick={handleClose}
                 disabled={isProcessing}
                 className="px-3.5 py-1.5 rounded text-xs font-medium text-slate-300 hover:text-slate-100 hover:bg-[#192333] border border-[#263244] transition-colors disabled:opacity-50"
               >
@@ -213,10 +207,11 @@ export const UploadSBOMModal: React.FC<UploadSBOMModalProps> = ({
               </button>
               <button
                 onClick={handleStartAnalysis}
-                disabled={isProcessing}
+                disabled={isProcessing || !file}
                 className="px-4 py-1.5 rounded text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 transition-colors disabled:opacity-50 flex items-center gap-1.5 shadow-lg shadow-blue-600/20"
               >
-                Ingest & Analyze
+                {isProcessing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Upload & Analyze
               </button>
             </>
           ) : (
@@ -224,7 +219,7 @@ export const UploadSBOMModal: React.FC<UploadSBOMModalProps> = ({
               onClick={handleFinish}
               className="px-4 py-1.5 rounded text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 transition-colors shadow-lg shadow-emerald-600/20"
             >
-              Load In Ecosystem Graph
+              Load Analysis
             </button>
           )}
         </div>
