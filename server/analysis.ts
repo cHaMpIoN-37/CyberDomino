@@ -624,6 +624,25 @@ export const buildAnalysis = async (
     node.explanation.propagation = `Shortest dependency depth from the SBOM root: ${node.propagationDepth}. Cycles do not cause repeated traversal.`;
   }
 
+  const layoutGroups = new Map<number, GraphNode[]>();
+  for (const node of nodes) {
+    const depth = node.propagationDepth;
+    const group = layoutGroups.get(depth) || [];
+    group.push(node);
+    layoutGroups.set(depth, group);
+  }
+  for (const [depth, group] of layoutGroups.entries()) {
+    group.sort((left, right) => left.name.localeCompare(right.name));
+    const tier = depth === 0 ? 0 : depth === 1 ? 1 : depth === 2 ? 2 : depth === 3 ? 3 : 4;
+    const x = depth === 0 ? 820 : depth === 1 ? 640 : depth === 2 ? 440 : depth === 3 ? 280 : 140;
+    const verticalSpacing = group.length === 1 ? 0 : 520 / (group.length - 1);
+    group.forEach((node, index) => {
+      node.tier = tier;
+      node.x = x;
+      node.y = group.length === 1 ? 400 : 120 + index * verticalSpacing;
+    });
+  }
+
   const enrichmentStatus: SBOMAnalysis['enrichmentStatus'] =
     osv.batchesAttempted > 0 && osv.packagesChecked === 0
       ? 'failed'

@@ -1,10 +1,5 @@
+import type { EcosystemStats, GraphNode, SBOMAnalysis } from './types';
 import React, { useEffect, useState } from 'react';
-import {
-  MOCK_NODES,
-  MOCK_LINKS,
-  ECOSYSTEM_STATS
-} from './data/mockDataset';
-import { GraphNode, SBOMAnalysis } from './types';
 import { Sidebar } from './components/layout/Sidebar';
 import { TopHeader } from './components/layout/TopHeader';
 import { OverviewView } from './views/OverviewView';
@@ -35,8 +30,8 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<string>('overview');
   const [analysis, setAnalysis] = useState<SBOMAnalysis | null>(null);
-  const nodes = analysis?.nodes || MOCK_NODES;
-  const links = analysis?.links || MOCK_LINKS;
+  const nodes = analysis?.nodes || [];
+  const links = analysis?.links || [];
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isExplainModalOpen, setIsExplainModalOpen] = useState(false);
@@ -46,8 +41,12 @@ export default function App() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   const restoreLatestAnalysis = async () => {
+    setAnalysis(null);
+    setSelectedNode(null);
     const saved = await listSBOMs();
-    if (saved.analyses[0]) setAnalysis(await fetchSBOM(saved.analyses[0].id));
+    if (saved.analyses[0]) {
+      setAnalysis(await fetchSBOM(saved.analyses[0].id));
+    }
   };
 
   useEffect(() => {
@@ -108,7 +107,19 @@ export default function App() {
     }
   };
 
-  const currentStats = analysis?.stats || ECOSYSTEM_STATS;
+  const emptyStats: EcosystemStats = {
+    totalDependencies: 0,
+    dependenciesTrend: 'Upload an SBOM to begin',
+    totalVulnerabilities: 0,
+    vulnerabilitiesImmediate: 0,
+    criticalNodesCount: 0,
+    totalApplications: 0,
+    averageBlastRadius: '0x',
+    riskExposureLevel: 'UNKNOWN',
+    riskExposureTrend: 'No analysis available',
+    ecosystemRiskScore: 0,
+  };
+  const currentStats = analysis?.stats || emptyStats;
 
   // Handle node selection from graph or list
   const handleSelectNode = (node: GraphNode) => {
@@ -253,6 +264,8 @@ export default function App() {
         onOpenDemoGuide={() => setIsDemoGuideOpen(true)}
         isOpen={isMobileMenuOpen}
         onClose={() => setIsMobileMenuOpen(false)}
+        hasAnalysis={Boolean(analysis)}
+        nodeCount={nodes.length}
       />
 
       {/* Main App Content Area */}
@@ -292,6 +305,20 @@ export default function App() {
                 ' Components without a completed vulnerability check remain unassessed.'}
             </div>
           )}
+          {!analysis && activeView !== 'overview' && activeView !== 'settings' && (
+            <div className="min-h-[420px] grid place-items-center">
+              <section className="w-full max-w-md rounded-lg border border-[#263244] bg-[#111925] p-8 text-center space-y-4">
+                <h2 className="text-base font-semibold text-slate-100">No data available</h2>
+                <p className="text-xs text-slate-400">Upload an SBOM to enable this workspace view.</p>
+                <button
+                  onClick={() => setIsUploadModalOpen(true)}
+                  className="rounded bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+                >
+                  Upload SBOM
+                </button>
+              </section>
+            </div>
+          )}
           {activeView === 'overview' && (
             <OverviewView
               stats={currentStats}
@@ -305,7 +332,7 @@ export default function App() {
             />
           )}
 
-          {activeView === 'graph' && (
+          {activeView === 'graph' && analysis && (
             <DependencyGraphView
               nodes={nodes}
               links={links}
@@ -317,7 +344,7 @@ export default function App() {
             />
           )}
 
-          {activeView === 'risk-intelligence' && (
+          {activeView === 'risk-intelligence' && analysis && (
             <RiskIntelligenceView
               nodes={nodes}
               onSelectNode={handleSelectNode}
@@ -327,7 +354,7 @@ export default function App() {
             />
           )}
 
-          {activeView === 'ripple-simulator' && (
+          {activeView === 'ripple-simulator' && analysis && (
             <RippleSimulatorView
               nodes={nodes}
               links={links}
@@ -338,7 +365,7 @@ export default function App() {
             />
           )}
 
-          {activeView === 'mitigation-center' && (
+          {activeView === 'mitigation-center' && analysis && (
             <MitigationCenterView
               nodes={nodes}
               recommendations={analysis?.recommendations || []}
@@ -349,7 +376,7 @@ export default function App() {
             />
           )}
 
-          {activeView === 'reports' && (
+          {activeView === 'reports' && analysis && (
             <ReportsView
               analysis={analysis}
             />

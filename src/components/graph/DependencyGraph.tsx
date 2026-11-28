@@ -149,9 +149,30 @@ export const DependencyGraph: React.FC<DependencyGraphProps> = ({
     return affected;
   }, [simulatingNodeId, simulationStep, links, nodes, connectedInfo]);
 
+  // Graph layout calculation
+  const graphNodes = useMemo(() => {
+    const groups = new Map<number, GraphNode[]>();
+    nodes.forEach((node) => {
+      const depth = node.propagationDepth ?? 0;
+      const group = groups.get(depth) || [];
+      group.push(node);
+      groups.set(depth, group);
+    });
+
+    return nodes.map((node) => {
+      if (node.x !== undefined && node.y !== undefined) return node;
+      const depth = node.propagationDepth ?? 0;
+      const group = (groups.get(depth) || []).slice().sort((left, right) => left.name.localeCompare(right.name));
+      const index = group.findIndex((entry) => entry.id === node.id);
+      const x = depth === 0 ? 820 : depth === 1 ? 640 : depth === 2 ? 440 : depth === 3 ? 280 : 140;
+      const y = group.length === 1 ? 400 : 120 + (index * 520) / Math.max(1, group.length - 1);
+      return { ...node, x, y, tier: depth };
+    });
+  }, [nodes]);
+
   // Filtered nodes
   const filteredNodes = useMemo(() => {
-    return nodes.filter((node) => {
+    return graphNodes.filter((node) => {
       // Search filter
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -168,7 +189,7 @@ export const DependencyGraph: React.FC<DependencyGraphProps> = ({
 
       return true;
     });
-  }, [nodes, searchQuery, activeFilter]);
+  }, [graphNodes, searchQuery, activeFilter]);
 
   // Node color mapping
   const getNodeColor = (risk: RiskLevel) => {
@@ -434,8 +455,8 @@ export const DependencyGraph: React.FC<DependencyGraphProps> = ({
           {/* Links / Edges */}
           <g className="graph-links">
             {links.map((link) => {
-              const srcNode = nodes.find((n) => n.id === link.source);
-              const tgtNode = nodes.find((n) => n.id === link.target);
+              const srcNode = graphNodes.find((n) => n.id === link.source);
+              const tgtNode = graphNodes.find((n) => n.id === link.target);
               if (!srcNode || !tgtNode) return null;
 
               const x1 = srcNode.x || 100;
@@ -510,7 +531,7 @@ export const DependencyGraph: React.FC<DependencyGraphProps> = ({
 
           {/* Nodes */}
           <g className="graph-nodes">
-            {filteredNodes.map((node) => {
+            {graphNodes.map((node) => {
               const x = node.x || 200;
               const y = node.y || 200;
 
@@ -523,7 +544,7 @@ export const DependencyGraph: React.FC<DependencyGraphProps> = ({
                 (traceDirection === 'downstream' && connectedInfo.downstream.has(node.id)) ||
                 (traceDirection === 'upstream' && connectedInfo.upstream.has(node.id));
 
-              const isDimmed = activeFocusId && !isConnected && !isSimAffected;
+              const isDimmed = false;
 
               // Node size correlates with downstream reach
               const baseRadius =

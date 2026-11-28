@@ -1,0 +1,167 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:6f12e9a8-8da4-4cc6-bdc3-4e0bb3dd2d31",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-11-28T12:00:00Z",
+    "component": {
+      "bom-ref": "app:checkout-service",
+      "type": "application",
+      "name": "CyberDomino Checkout Service",
+      "version": "3.8.2",
+      "purl": "pkg:generic/cyberdomino/checkout-service@3.8.2",
+      "licenses": [
+        { "license": { "id": "MIT" } }
+      ]
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "pkg:npm/axios@1.6.8",
+      "type": "library",
+      "name": "axios",
+      "version": "1.6.8",
+      "purl": "pkg:npm/axios@1.6.8",
+      "licenses": [
+        { "license": { "id": "MIT" } }
+      ]
+    },
+    {
+      "bom-ref": "pkg:npm/follow-redirects@1.15.9",
+      "type": "library",
+      "name": "follow-redirects",
+      "version": "1.15.9",
+      "purl": "pkg:npm/follow-redirects@1.15.9",
+      "licenses": [
+        { "license": { "id": "MIT" } }
+      ]
+    },
+    {
+      "bom-ref": "pkg:npm/express@4.18.2",
+      "type": "library",
+      "name": "express",
+      "version": "4.18.2",
+      "purl": "pkg:npm/express@4.18.2",
+      "licenses": [
+        { "license": { "id": "MIT" } }
+      ]
+    },
+    {
+      "bom-ref": "pkg:npm/jsonwebtoken@8.5.1",
+      "type": "library",
+      "name": "jsonwebtoken",
+      "version": "8.5.1",
+      "purl": "pkg:npm/jsonwebtoken@8.5.1",
+      "licenses": [
+        { "license": { "id": "MIT" } }
+      ]
+    },
+    {
+      "bom-ref": "pkg:npm/lodash@4.17.20",
+      "type": "library",
+      "name": "lodash",
+      "version": "4.17.20",
+      "purl": "pkg:npm/lodash@4.17.20",
+      "licenses": [
+        { "license": { "id": "MIT" } }
+      ]
+    },
+    {
+      "bom-ref": "pkg:npm/qs@6.11.0",
+      "type": "library",
+      "name": "qs",
+      "version": "6.11.0",
+      "purl": "pkg:npm/qs@6.11.0",
+      "licenses": [
+        { "license": { "id": "BSD-3-Clause" } }
+      ]
+    },
+    {
+      "bom-ref": "pkg:npm/minimist@1.2.5",
+      "type": "library",
+      "name": "minimist",
+      "version": "1.2.5",
+      "purl": "pkg:npm/minimist@1.2.5",
+      "licenses": [
+        { "license": { "id": "MIT" } }
+      ]
+    },
+    {
+      "bom-ref": "pkg:npm/body-parser@1.20.1",
+      "type": "library",
+      "name": "body-parser",
+      "version": "1.20.1",
+      "purl": "pkg:npm/body-parser@1.20.1",
+      "licenses": [
+        { "license": { "id": "MIT" } }
+      ]
+    }
+  ],
+  "dependencies": [
+    { "ref": "app:checkout-service", "dependsOn": ["pkg:npm/axios@1.6.8", "pkg:npm/express@4.18.2", "pkg:npm/lodash@4.17.20"] },
+    { "ref": "pkg:npm/axios@1.6.8", "dependsOn": ["pkg:npm/follow-redirects@1.15.9", "pkg:npm/qs@6.11.0"] },
+    { "ref": "pkg:npm/follow-redirects@1.15.9", "dependsOn": [] },
+    { "ref": "pkg:npm/express@4.18.2", "dependsOn": ["pkg:npm/body-parser@1.20.1", "pkg:npm/qs@6.11.0"] },
+    { "ref": "pkg:npm/jsonwebtoken@8.5.1", "dependsOn": ["pkg:npm/minimist@1.2.5"] },
+    { "ref": "pkg:npm/lodash@4.17.20", "dependsOn": [] },
+    { "ref": "pkg:npm/qs@6.11.0", "dependsOn": [] },
+    { "ref": "pkg:npm/minimist@1.2.5", "dependsOn": [] },
+    { "ref": "pkg:npm/body-parser@1.20.1", "dependsOn": [] }
+  ],
+  "vulnerabilities": [
+    {
+      "bom-ref": "vulnerability-follow-redirects",
+      "id": "CVE-2024-28849",
+      "source": { "name": "NVD", "url": "https://nvd.nist.gov/vuln/detail/CVE-2024-28849" },
+      "ratings": [
+        { "source": { "name": "NVD" }, "score": 8.1, "severity": "critical", "method": "CVSSv31" }
+      ],
+      "cwes": [201],
+      "description": "Sensitive Authorization headers may leak across redirects handled by follow-redirects.",
+      "recommendation": "Upgrade follow-redirects to 1.15.11 or later.",
+      "affects": [
+        { "ref": "pkg:npm/follow-redirects@1.15.9" }
+      ]
+    },
+    {
+      "bom-ref": "vulnerability-qs",
+      "id": "CVE-2022-24999",
+      "source": { "name": "NVD", "url": "https://nvd.nist.gov/vuln/detail/CVE-2022-24999" },
+      "ratings": [
+        { "source": { "name": "NVD" }, "score": 7.5, "severity": "high", "method": "CVSSv31" }
+      ],
+      "description": "The qs package may allow denial of service through crafted nested query parameters.",
+      "recommendation": "Upgrade qs to a patched release.",
+      "affects": [
+        { "ref": "pkg:npm/qs@6.11.0" }
+      ]
+    },
+    {
+      "bom-ref": "vulnerability-minimist",
+      "id": "CVE-2021-44906",
+      "source": { "name": "NVD", "url": "https://nvd.nist.gov/vuln/detail/CVE-2021-44906" },
+      "ratings": [
+        { "source": { "name": "NVD" }, "score": 7.5, "severity": "high", "method": "CVSSv31" }
+      ],
+      "description": "minimist is affected by a prototype pollution vulnerability.",
+      "recommendation": "Upgrade minimist to 1.2.6 or later.",
+      "affects": [
+        { "ref": "pkg:npm/minimist@1.2.5" }
+      ]
+    },
+    {
+      "bom-ref": "vulnerability-jsonwebtoken",
+      "id": "CVE-2022-23529",
+      "source": { "name": "NVD", "url": "https://nvd.nist.gov/vuln/detail/CVE-2022-23529" },
+      "ratings": [
+        { "source": { "name": "NVD" }, "score": 8.8, "severity": "critical", "method": "CVSSv31" }
+      ],
+      "description": "A crafted token may lead to insecure verification behavior in jsonwebtoken.",
+      "recommendation": "Upgrade jsonwebtoken and verify key validation configuration.",
+      "affects": [
+        { "ref": "pkg:npm/jsonwebtoken@8.5.1" }
+      ]
+    }
+  ]
+}

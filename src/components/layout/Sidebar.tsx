@@ -18,6 +18,8 @@ interface SidebarProps {
   onOpenDemoGuide?: () => void;
   isOpen?: boolean;
   onClose?: () => void;
+  hasAnalysis?: boolean;
+  nodeCount?: number;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -26,13 +28,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenDemoGuide,
   isOpen = false,
   onClose,
+  hasAnalysis = false,
+  nodeCount = 0,
 }) => {
   const navItems = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard, badge: undefined },
-    { id: 'graph', label: 'Dependency Graph', icon: GitFork, badge: 'Live' },
-    { id: 'risk-intelligence', label: 'Risk Intelligence', icon: ShieldAlert, badge: '7 Critical' },
-    { id: 'ripple-simulator', label: 'Ripple Simulator', icon: Activity, badge: 'Simulate' },
-    { id: 'mitigation-center', label: 'Mitigation Center', icon: Wrench, badge: '-66% ROI' },
+    { id: 'graph', label: 'Dependency Graph', icon: GitFork, badge: hasAnalysis ? 'Live' : 'No data' },
+    { id: 'risk-intelligence', label: 'Risk Intelligence', icon: ShieldAlert, badge: hasAnalysis ? 'Analysis' : 'No data' },
+    { id: 'ripple-simulator', label: 'Ripple Simulator', icon: Activity, badge: hasAnalysis ? 'Simulate' : 'No data' },
+    { id: 'mitigation-center', label: 'Mitigation Center', icon: Wrench, badge: hasAnalysis ? 'Available' : 'No data' },
     { id: 'reports', label: 'Reports', icon: FileText, badge: undefined },
   ];
 
@@ -177,7 +181,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
               <span className="text-slate-400 text-[10px]">Graph Engine</span>
             </div>
-            <span className="text-emerald-400 text-[10px] font-semibold">184 Nodes Sync</span>
+            <span className="text-emerald-400 text-[10px] font-semibold">{nodeCount} Nodes Sync</span>
           </div>
 
           <button

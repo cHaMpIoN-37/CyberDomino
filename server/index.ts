@@ -15,7 +15,6 @@ export const startServer = async (): Promise<void> => {
   pool.on('error', (error) => logFailure('Unexpected idle database client error', error));
   try {
     await runMigrations(pool);
-    await new DatabaseStore(pool).cleanupExpiredData();
   } catch {
     await pool.end();
     process.exitCode = 1;

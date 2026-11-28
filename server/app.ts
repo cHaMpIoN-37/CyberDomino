@@ -270,10 +270,11 @@ export const createApp = (dependencies: AppDependencies) => {
     response.status(200).json({ user: { id: user.id, email: user.email }, expiresIn: 900 });
   }));
 
-  app.post('/api/auth/logout', (_request, response) => {
+  app.post('/api/auth/logout', requireAuth, asyncHandler(async (request, response) => {
+    await store.clearAnalyses(request.userId || '');
     clearSessionCookie(response, config);
     response.status(204).end();
-  });
+  }));
 
   app.get('/api/auth/me', requireAuth, asyncHandler(async (request, response) => {
     const result = await pool.query<{ id: string; email: string }>(

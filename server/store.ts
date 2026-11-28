@@ -59,12 +59,21 @@ export class DatabaseStore {
     await this.pool.query('DELETE FROM api_rate_limits WHERE expires_at <= NOW()');
   }
 
+  async clearAnalyses(ownerId: string): Promise<void> {
+    await this.pool.query('DELETE FROM sbom_analyses WHERE owner_id = $1', [ownerId]);
+  }
+
   async createUser(email: string, passwordHash: string): Promise<UserRecord> {
     const result = await this.pool.query<UserRecord>(
       'INSERT INTO app_users(id, email, password_hash) VALUES($1, $2, $3) RETURNING id, email, password_hash',
       [randomUUID(), email, passwordHash],
     );
     return result.rows[0];
+  }
+
+  async listUserIds(): Promise<string[]> {
+    const result = await this.pool.query<{ id: string }>('SELECT id FROM app_users');
+    return result.rows.map((row) => row.id);
   }
 
   async findUserByEmail(email: string): Promise<UserRecord | null> {
@@ -91,6 +100,67 @@ export class DatabaseStore {
       [ownerId],
     );
     return result.rows;
+  }
+
+  async seedAnalysis(ownerId: string, analysis: SBOMAnalysis): Promise<void> {
+    const existing = await this.pool.query<{ id: string }>(
+      'SELECT id FROM sbom_analyses WHERE owner_id = $1 AND name = $2 LIMIT 1',
+      [ownerId, analysis.name],
+    );
+    if (existing.rows[0]) return;
+
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO sbom_analyses(id, owner_id, name, format, enrichment_status, analysis_json)
+         VALUES($1, $2, $3, $4, $5, $6::jsonb)
+         ON CONFLICT(id) DO NOTHING`,
+        [analysis.id, ownerId, analysis.name, analysis.format, analysis.enrichmentStatus, JSON.stringify(analysis)],
+      );
+      await insertJsonRows(
+        client,
+        'sbom_components',
+        ['analysis_id', 'component_ref', 'component_json'],
+        analysis.nodes.map((node) => [
+          analysis.id,
+          node.id,
+          JSON.stringify({
+            ref: node.id,
+            name: node.name,
+            version: node.version,
+            purl: null,
+            ecosystem: node.ecosystem,
+            licenses: [node.license],
+            externalReferences: [],
+          }),
+        ]),
+      );
+      await insertJsonRows(
+        client,
+        'sbom_dependencies',
+        ['analysis_id', 'source_ref', 'target_ref'],
+        analysis.links.map((link) => [analysis.id, link.source, link.target]),
+      );
+      await insertJsonRows(
+        client,
+        'analysis_findings',
+        ['analysis_id', 'finding_id', 'package_id', 'source', 'finding_json'],
+        analysis.findings.map((finding) => [
+          analysis.id,
+          finding.id,
+          finding.packageId,
+          finding.source,
+          JSON.stringify(finding),
+        ]),
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async saveAnalysis(

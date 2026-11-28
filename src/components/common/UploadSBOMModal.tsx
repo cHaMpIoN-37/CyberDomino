@@ -50,7 +50,12 @@ export const UploadSBOMModal: React.FC<UploadSBOMModalProps> = ({
     setIsProcessing(true);
     setError(null);
     try {
-      setAnalysis(await uploadSBOM(file, format));
+      const uploadedAnalysis = await uploadSBOM(file, format);
+      setAnalysis(uploadedAnalysis);
+      onUploadComplete(uploadedAnalysis);
+      setFile(null);
+      setError(null);
+      onClose();
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : 'SBOM upload failed.');
     } finally {
